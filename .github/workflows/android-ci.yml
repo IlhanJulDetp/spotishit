@@ -36,3 +36,14 @@ jobs:
       - name: Run release lint
         working-directory: android
         run: ./gradlew :app:lintVitalMobileRelease --stacktrace
+      - name: Build mobile APK
+        working-directory: android
+        run: ./gradlew :app:assembleMobileDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spotishit-APK
+          path: android/app/build/outputs/apk/mobile/debug/*.apk
+          if-no-files-found: error
+        

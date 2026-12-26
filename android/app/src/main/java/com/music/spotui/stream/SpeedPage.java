@@ -65,7 +65,7 @@ final class SpeedPage {
     private static final int ALL_MUSIC = 0;
     private static final int THIS_CONTEXT = 1;
     private static final int THIS_SONG = 2;
-    private static final float STEP = 0.05f;
+    private static final float STEP = 0.01f;
 
     private final Context context;
     private final SoundSettings.Host host;
@@ -210,7 +210,7 @@ final class SpeedPage {
         LinearLayout.LayoutParams moodPlace = new LinearLayout.LayoutParams(-1, -2);
         moodPlace.topMargin = dp(context, 6);
         dial.addView(mood, moodPlace);
-        speedBar.setMax(30);
+        speedBar.setMax(150);
         speedBar.setProgress(speedStep());
         style(speedBar);
         Lang.describe(speedBar, "Speed");

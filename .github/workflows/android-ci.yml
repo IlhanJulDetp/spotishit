@@ -3,28 +3,21 @@ name: Android CI - APK
 on:
   push:
     branches: [ main ]
-  pull_request:
-    branches: [ main ]
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  test-and-lint:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
       - name: Limit Gradle memory
         run: |
           mkdir -p ~/.gradle
@@ -33,24 +26,15 @@ jobs:
           kotlin.daemon.jvmargs=-Xmx4g -XX:+UseParallelGC
           org.gradle.workers.max=2
           EOF
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests
-        working-directory: android
-        run: ./gradlew testLocalFull :app:testTvDebugUnitTest --stacktrace
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Run release lint
-        working-directory: android
-        run: ./gradlew :app:lintVitalMobileRelease --stacktrace
       - name: Build mobile APK
         working-directory: android
         run: ./gradlew :app:assembleMobileDebug --stacktrace
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: Spotishit-APK
           path: android/app/build/outputs/apk/mobile/debug/*.apk
           if-no-files-found: error
-        

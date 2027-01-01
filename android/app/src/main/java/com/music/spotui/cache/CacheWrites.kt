@@ -22,6 +22,7 @@ import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import com.music.spotui.plugin.api.v1.AudioMetadata
+import com.music.spotui.stream.CrossfadeStart
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -131,6 +132,7 @@ internal class CacheWrites {
         if (complete) {
             PlaybackCache.evictDuplicateProviders(context, job.trackId, target.key)
             PlaybackCache.notifyCacheUpdated()
+            CrossfadeStart.stored(context, job.trackId)
         }
         PlaybackCache.scheduleSweep()
         // A player that reads the song at the same time keeps the part it writes, so the copy can have a gap.

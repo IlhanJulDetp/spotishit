@@ -2868,6 +2868,7 @@ object SongPlayer {
                 suspend fun inDrive() = extensionStreams.driveCopyInstead(appContext, track)
                 val chain = renewed
                     ?: extensionStreams.driveStream(appContext, host, song, track, pinnedId, unusable, failedBefore.isNotEmpty())
+                    ?: storedCopyAsGood(appContext, query, song, tier, pin, unusable)
                     ?: host.dispatcher.resolvePlayback(
                         track = track,
                         interactiveTap = true,
@@ -2939,6 +2940,96 @@ object SongPlayer {
         pluginResolveJob = search
         search.start()
     }
+
+    /** A whole copy on the phone that plays [song] as well as a stream would, or null; a chosen source is asked itself. */
+    private suspend fun storedCopyAsGood(
+        appContext: Context, query: String, song: SongsModel, tier: String, pin: PluginRoutes.Pin, excluded: Set<String>,
+    ): PluginHostResult.Success<ResolvedPlayback>? {
+        if (pin !is PluginRoutes.Pin.None) return null
+        return extensionStreams.storedCopyAsGood(appContext, query, song, tier, excluded)?.let { PluginHostResult.Success(it) }
+    }
+
+    /** See [ExtensionStandby.holdsCopy]. Blocking. */
+    fun holdsCopyForStandby(context: Context, song: SongsModel, query: String): Boolean =
+        extensionStandby.holdsCopy(context, song, query)
+
+    /**
+     * Goes on with [song] from a whole copy on the phone, of any source and quality, because the stream
+     * of [providerId], stored under [playedKey], stopped or is about to. That source is left out for the
+     * rest of this playback. With [wrongCopy] the bytes it stored are removed. Returns false when the
+     * phone holds no copy, and true when the song goes on or is no longer the current one. Main thread.
+     */
+    private suspend fun goOnFromStoredCopy(
+        appContext: Context,
+        query: String,
+        song: SongsModel,
+        token: Long,
+        providerId: String,
+        playedKey: String?,
+        wrongCopy: Boolean = false,
+    ): Boolean {
+        val excluded = pluginFailedProviders[query].orEmpty() + providerId +
+            PluginRoutes.switchedOffFor(appContext, song) + PluginRoutes.unplayableExclusions(song)
+        val tier = PluginRoutes.playbackTier(appContext)
+        val directAllowed = song.spotifyPlayable != false && ProviderDefaults.DIRECT_ID !in excluded && Tune.cacheAllowed(appContext, song)
+        val (copy, directPath) = withContext(Dispatchers.IO) {
+            val found = extensionStreams.findCompleteCachedStream(appContext, query, song, tier, null, excluded)
+            found to if (found == null && directAllowed) spotifyCachedPlaybackPath(appContext, song) else null
+        }
+        if (!isCurrentPlaybackRequest(query, token)) return true
+        val target = player ?: return false
+        if (copy == null && directPath == null) return false
+        val reached = runCatching { target.currentPosition }.getOrDefault(0L)
+        if (reached > 1_500L) setRestorePoint(query, reached)
+        val source = copy?.providerId ?: ProviderDefaults.DIRECT_ID
+        Log.i(TAG, "stream from $providerId stopped; '${song.title}' goes on at $reached ms from the whole copy of $source")
+        val chosen = (PluginRoutes.pinFor(appContext, song) as? PluginRoutes.Pin.Host)?.providerId
+        if (chosen == providerId) notices.chosenSourceFailed(appContext, providerId, SourceError.ofStream(null))
+        leaveStream(appContext, query, providerId, playedKey)
+        playedKey?.let { key ->
+            extensionStreams.forgetAddresses(key)
+            setActiveCacheKey(null)
+            if (wrongCopy) extensionStreams.removeWrongCopy(appContext, key)
+        }
+        if (copy != null) {
+            applyPluginResult(appContext, target, query, song, token, PluginRoutes.Pin.None, copy)
+            return true
+        }
+        pluginStreamQuery = null
+        pluginServingProvider[query] = ProviderDefaults.DIRECT_ID
+        return tryPlayDirectSavedCache(appContext, query, song, token, directPath)
+    }
+
+    private var supplyWatch: Job? = null
+
+    /**
+     * Watches whether the stream that [owner] plays keeps coming. When the audio is nearly used up and
+     * nothing new arrives, the song goes on from a whole copy on the phone, if there is one, before it
+     * falls silent. Main thread.
+     */
+    private fun watchSupply(owner: ExoPlayer) {
+        supplyWatch?.cancel()
+        val token = pluginStreamToken
+        val query = pluginStreamQuery?.takeIf { token == currentRequestToken } ?: return
+        val appContext = appCtx ?: return
+        val song = songForQuery(query) ?: return
+        fun ahead(): Long = ((owner.bufferedPosition - owner.currentPosition) / owner.playbackParameters.speed).toLong()
+        supplyWatch = scope.launch(Dispatchers.Main) {
+            val growth = BufferGrowth(SystemClock.elapsedRealtime())
+            while (true) {
+                growth.sinceGrowth(SystemClock.elapsedRealtime(), owner.bufferedPosition)
+                delay(BufferGrowth.nextLookMs(ahead()))
+                if (player !== owner || pluginStreamQuery != query || !isCurrentPlaybackRequest(query, token) || !owner.isPlaying) return@launch
+                val since = growth.sinceGrowth(SystemClock.elapsedRealtime(), owner.bufferedPosition)
+                if (isCrossfading || isLoadedToTheEnd(owner) || !BufferGrowth.runsDry(ahead(), since)) continue
+                val providerId = pluginServingProvider[query] ?: return@launch
+                if (goOnFromStoredCopy(appContext, query, song, token, providerId, activePluginCacheKey)) return@launch
+            }
+        }
+    }
+
+    private fun isLoadedToTheEnd(owner: ExoPlayer): Boolean =
+        owner.duration != C.TIME_UNSET && owner.duration - owner.bufferedPosition < 1_000L
 
     /**
      * Starts a resolved plugin result. A claimed result is already playing through the built-in
@@ -5106,7 +5197,16 @@ object SongPlayer {
                         com.music.spotui.cache.PlaybackCache.isFullyCached(context, key)
                     }
                 ) return@launch
-                delay(1_500L)
+                delay(STORED_COPY_AFTER_MS)
+                if (!isStillBuffering(identity, token)) return@launch
+                if (pluginStreamQuery == identity.query) {
+                    val song = songForQuery(identity.query)
+                    val providerId = pluginServingProvider[identity.query]
+                    if (song != null && providerId != null &&
+                        goOnFromStoredCopy(context, identity.query, song, token, providerId, key)
+                    ) return@launch
+                }
+                delay(1_500L - STORED_COPY_AFTER_MS)
                 val network = NetworkNoticeStore.state
                 val lostInternet = network.value.offline ||
                     withTimeoutOrNull(3_500L) { network.first { it.offline } } != null
@@ -5201,6 +5301,7 @@ object SongPlayer {
             // An episode copy that plays counts as started; a later start uses it again.
             if (isPlaying && episodeCopyAttempt?.first == currentRequest) episodeCopyAttempt = null
             if (isPlaying) offerNextAgain()
+            if (isPlaying) watchSupply(owner) else supplyWatch?.cancel()
             // A player that only fades to a pause already told the app it is paused when the fade began.
             if (!isPlaying) {
                 if (!PauseFade.toPause(owner)) showStopped()
@@ -5255,6 +5356,20 @@ object SongPlayer {
             // Always preserve playback position so recovery or fallback resumes seamlessly instead of restarting.
             val reached = runCatching { owner.currentPosition }.getOrDefault(0L)
             if (reached > 1_500L) setRestorePoint(query, reached)
+            val playedKey = activePluginCacheKey
+            val wrongCopy = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+            scope.launch(Dispatchers.Main.immediate) {
+                // Whatever went wrong with the stream, music that is on the phone needs no connection.
+                if (!goOnFromStoredCopy(appContext, query, song, token, providerId, playedKey, wrongCopy)) {
+                    goOnFromSources(appContext, query, song, token, providerId, reached, error)
+                }
+            }
+        }
+
+        /** Goes on with [song] at [reached] after the stream of [providerId] ended with [error]: from that source again, or from the next. */
+        private fun goOnFromSources(
+            appContext: Context, query: String, song: SongsModel, token: Long, providerId: String, reached: Long, error: PlaybackException,
+        ) {
             // A provider that has no stream for the rest of the song, or a stream that cannot
             // continue at the requested byte, is a failure of that source, not of the connection.
             val sourceFailure = PlaybackRecoveryPolicy.isSourceStreamFailure(error)
@@ -5784,6 +5899,8 @@ object SongPlayer {
             NativeEndListener(promoted).onPlayerError(error)
         } else if (promoted.playbackState == Player.STATE_ENDED) {
             NativeEndListener(promoted).onPlaybackStateChanged(Player.STATE_ENDED)
+        } else if (promoted.isPlaying) {
+            watchSupply(promoted)
         }
     }
 
@@ -5864,12 +5981,15 @@ object SongPlayer {
         if (soundEndedAtMs != null) runCatching { player.stop() }
         scope.launch(Dispatchers.Main) {
             if (playedKey != null) withContext(Dispatchers.IO) { com.music.spotui.cache.PlaybackCache.removeCopy(appContext, playedKey) }
-            if (isCurrentPlaybackRequest(query, token)) {
+            if (isCurrentPlaybackRequest(query, token) && !goOnFromStoredCopy(appContext, query, song, token, providerId, playedKey)) {
                 playThroughPluginChain(appContext, query, song, token, PluginRoutes.pinFor(appContext, song))
             }
         }
         return true
     }
+
+    /** How long a song waits for its stream before it goes on from a whole copy on the phone. */
+    private const val STORED_COPY_AFTER_MS = 500L
 
     /** A stream that ends more than this before the length its file declares was cut off. */
     private const val EARLY_END_MS = 8_000L

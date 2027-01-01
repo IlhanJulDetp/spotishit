@@ -37,6 +37,20 @@ class BufferGrowthTest {
     }
 
     @Test
+    fun aPlayingSongRunsDryOnlyWithLittleAudioLeftAndNothingNew() {
+        assertFalse("enough is left", BufferGrowth.runsDry(5_001L, 20_000L))
+        assertFalse("more arrives", BufferGrowth.runsDry(1_000L, 2_999L))
+        assertTrue(BufferGrowth.runsDry(5_000L, 3_000L))
+    }
+
+    @Test
+    fun aPlayingSongIsLookedAtMoreOftenWhenLittleAudioIsLeft() {
+        assertEquals("a full buffer is left alone", 10_000L, BufferGrowth.nextLookMs(50_000L))
+        assertEquals("the next look comes before the audio is low", 4_000L, BufferGrowth.nextLookMs(12_000L))
+        assertEquals(500L, BufferGrowth.nextLookMs(2_000L))
+    }
+
+    @Test
     fun aStartWhoseAudioArrivesIsNotReplacedByAnotherSource() {
         assertTrue(PlaybackTransitionGuard.shouldFallBackEarly(8_000L, false, false))
         assertFalse(PlaybackTransitionGuard.shouldFallBackEarly(8_000L, false, false, arriving = true))

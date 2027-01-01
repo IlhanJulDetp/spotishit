@@ -267,6 +267,12 @@ class ServerOutageTest {
         (field("pluginServingProvider").get(null) as MutableMap<String, String>)[songs[0].url] = "source"
         field("pluginStreamReopened").set(null, songs[0].url to "source")
         listener().onPlayerError(answered(502))
+        // The sources are asked once no whole copy of the song was found, which another thread looks for.
+        repeat(200) {
+            if (field("serverFailedFor").get(null) != null) return@repeat
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
         fail(PluginHostError.AllProvidersFailed("stream", listOf(attempt("other", missing()))))
         assertEquals(songs[0].url, query)
         assertTrue(recovering())

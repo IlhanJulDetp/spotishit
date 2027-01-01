@@ -268,6 +268,7 @@ Thank you to everyone who sends code and supports the project:
 - **[jo2dan94](https://github.com/jo2dan94)** (Jordan): pull requests with fixes across the app, and support for the project
 - **[johanneszuch](https://github.com/johanneszuch)**: playlists that were changed on Spotify are shown up to date
 - **[kyninie](https://github.com/kyninie)** (NiNi): support for the project
+- **[SietzeVliegen](https://github.com/SietzeVliegen)**: songs for which Spotify sends another release, and steadier tests
 
 ## Contributing
 

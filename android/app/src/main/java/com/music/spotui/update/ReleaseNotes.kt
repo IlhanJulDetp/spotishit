@@ -67,61 +67,19 @@ internal object ReleaseNotes {
     val new: List<NotesPart> by lazy {
         listOf(
             NotesPart(
-                MenuGlyphs.Jam, "Listen together",
-                "Friends hear the same song in sync",
-                "Join with a link or QR code",
-            ),
-            NotesPart(
-                MenuGlyphs.Code, "Extensions",
-                "A new store with top charts",
-                "Extensions from other developers",
-                "Updates arrive by themselves",
-            ),
-            NotesPart(
-                MenuGlyphs.Microphone, "Podcasts",
-                "Redesigned, with video",
-                "Downloads without inserted ads",
-            ),
-            NotesPart(
-                MenuGlyphs.Lines, "Playlists",
-                "Smart playlists that follow your rules",
-                "Tags, merging and duplicate removal",
-                "Hide songs and block artists",
-            ),
-            NotesPart(
-                MenuGlyphs.Album, "Now Playing",
-                "Landscape mode",
-                "Your own fonts and colors",
-                "Save a queue for later",
-                "Repeat any part of a song",
-            ),
-            NotesPart(
-                MenuGlyphs.Bars, "Sound",
-                "Albums play without pauses",
-                "Bit-perfect output for USB DACs",
-                "Automix you can fine-tune",
-                "A volume limit",
-            ),
-            NotesPart(
-                MenuGlyphs.Alike, "Autoplay",
-                "Better picks that learn from your skips",
-                "See why a song plays",
-                "Block AI-generated music",
-            ),
-            NotesPart(
-                MenuGlyphs.Share, "Share",
-                "Cards and lyric videos with sound",
-            ),
-            NotesPart(
-                MenuGlyphs.Download, "Downloads",
-                "An .lrc lyrics file beside each song",
-                "Downloaded playlists in Your Library",
+                MenuGlyphs.Checked, "Fixed",
+                "A notice when Spotify signs you out",
+                "Spotify Connect asks you to log in again",
+                "Songs that looked paused while they played",
+                "Silence between songs",
+                "The order of Recents in Your Library",
+                "Your wallpaper on the lock screen",
             ),
             NotesPart(
                 MenuGlyphs.PlusCircle, "Also new",
-                "An alarm that plays your music",
-                "Identify songs around you",
-                "Incognito leaves no history",
+                "Hold your profile picture to switch accounts",
+                "Tap the song title to open its album",
+                "Spotify Catchup shows what it sends",
             ),
         )
     }
@@ -133,19 +91,14 @@ internal object ReleaseNotes {
     val more: List<NotesPart> by lazy {
         listOf(
             NotesPart(
-                MenuGlyphs.Checked, "Fixed",
-                "Music that broke up in the background",
-                "Songs in the wrong version",
-                "Slow-connection warnings on good connections",
-                "Follow buttons that did nothing",
-                "Pages that jumped or went blank",
-            ),
-            NotesPart(
-                MenuGlyphs.Info, "In case you missed 2.3",
-                "Backs up playlists, history and settings",
-                "Songs from extensions and your phone in any playlist",
-                "6,033 headphone profiles",
-                "Now Playing beside your music",
+                MenuGlyphs.Info, "In case you missed 2.4",
+                "Friends hear the same song in sync",
+                "A new store with top charts",
+                "Smart playlists that follow your rules",
+                "Albums play without pauses",
+                "Bit-perfect output for USB DACs",
+                "An alarm that plays your music",
+                "Identify songs around you",
             ),
         )
     }

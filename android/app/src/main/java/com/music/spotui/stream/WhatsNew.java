@@ -41,7 +41,7 @@ import java.util.function.Supplier;
  * Each one stays due until the listener closes it.
  */
 public final class WhatsNew {
-    static final String VERSION = "2.4.0";
+    static final String VERSION = "2.4.1";
     private static final String PREFS = "spotishit_whats_new";
     private static final String SHOWN_VERSION = "shown_version";
     private static final String CHRISTMAS_DUE = "christmas_due";

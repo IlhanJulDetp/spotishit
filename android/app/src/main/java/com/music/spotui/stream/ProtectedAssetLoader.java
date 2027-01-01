@@ -168,9 +168,10 @@ final class ProtectedAssetLoader {
                     }
                     step("production-manifest-resolver");
                     trace("typed manifest parser has no assets; checking the installed production resolver for the same track");
-                    for (String candidate : (String[]) NbStream.legacy("candidateFileIds",
+                    String[] candidates = (String[]) NbStream.legacy("candidateFileIds",
                             new Class[]{String.class, String.class, String.class, String.class},
-                            new Object[]{trackId, bearer, "", APP_VERSION})) {
+                            new Object[]{trackId, bearer, "", APP_VERSION});
+                    for (String candidate : candidates == null ? new String[0] : candidates) {
                         if (candidate != null && candidate.matches(FILE_ID_PATTERN)
                                 && !assets.contains(candidate)) {
                             assets.add(candidate);

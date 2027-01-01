@@ -17,18 +17,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,12 +61,14 @@ import androidx.compose.ui.unit.sp
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.data.entity.AccountModel
+import com.music.spotui.play.PrivateSession
 import com.music.spotui.playcount.SpotifyCatchup
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.PluginRoutes
 import com.music.spotui.tvsync.TvCast
 import com.music.spotui.tvsync.TvMode
 import com.music.spotui.tvsync.TvSyncStore
+import com.music.spotui.tvsync.isComputer
 import java.util.Locale
 
 /** The colours of the Spotify Catchup card, shared with its page. */
@@ -77,6 +85,7 @@ private object TileColors {
     val Tv = listOf(Color(0xFF2F7BFF), Color(0xFF23C8F0))
     val Extensions = listOf(Color(0xFF14B86A), Color(0xFF2BD9B5))
     val History = listOf(Color(0xFFFF8A1F), Color(0xFFFFC93C))
+    val Incognito = listOf(Color(0xFF35363A), Color(0xFF6B7075))
     val DataSaver = listOf(Color(0xFF11B85A), Color(0xFF9BE15D))
     val Offline = listOf(Color(0xFFE98A15), Color(0xFFFFC56B))
     val Settings = listOf(Color(0xFF5E6675), Color(0xFF8E97A8))
@@ -124,7 +133,8 @@ fun SpotuiProfileHub(
     }
 
     val paired by TvSyncStore.pairedTvsFlow.collectAsState()
-    val castName by TvCast.tvName.collectAsState()
+    val outputName by TvCast.tvName.collectAsState()
+    val castName = outputName.takeIf { TvCast.output?.isComputer != true }
     LaunchedEffect(Unit) { runCatching { TvSyncStore.pairedTvs(context) } }
     val tvStatus = when {
         castName != null -> Lang.format("On {}", TvMode.friendlyName(castName))
@@ -148,6 +158,8 @@ fun SpotuiProfileHub(
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .navigationBarsPadding()
+            // The camera of a phone on its side.
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
             .padding(bottom = 12.dp),
     ) {
         Text(
@@ -211,6 +223,8 @@ fun SpotuiProfileHub(
         Spacer(Modifier.height(GROUP_GAP))
         SettingsGroup {
             PanelRow("Listening history", "history", TileColors.History, onHistory)
+            TileDivider()
+            IncognitoRow()
             TileDivider()
             DataSaverRow()
         }
@@ -367,7 +381,11 @@ private val TILE_TEXT_INSET = 16.dp + TILE + 14.dp
  * the row's line icon in white, in the manner of a small album cover.
  */
 @Composable
-private fun CoverTile(icon: String, colors: List<Color>, modifier: Modifier = Modifier) {
+private fun CoverTile(icon: String, colors: List<Color>, modifier: Modifier = Modifier) =
+    CoverTile(colors, modifier) { LineIcon(icon, Color.White, 19.dp) }
+
+@Composable
+private fun CoverTile(colors: List<Color>, modifier: Modifier = Modifier, icon: @Composable () -> Unit) {
     val fill = remember(colors) { Brush.linearGradient(colors) }
     Box(
         contentAlignment = Alignment.Center,
@@ -383,9 +401,7 @@ private fun CoverTile(icon: String, colors: List<Color>, modifier: Modifier = Mo
                     ),
                 )
             },
-    ) {
-        LineIcon(icon, Color.White, 19.dp)
-    }
+    ) { icon() }
 }
 
 /** The hairline between two sidebar rows, starting where the text starts. */
@@ -414,6 +430,30 @@ private fun PanelRow(
         },
         end = end,
     )
+}
+
+/** The Incognito row. It ends by itself after some hours (see [PrivateSession]). */
+@Composable
+private fun IncognitoRow() {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { PrivateSession.active(context) }
+    val active by PrivateSession.state.collectAsState()
+    var told by remember { mutableStateOf(false) }
+    SettingsSwitchRow(
+        title = "Incognito",
+        checked = active,
+        onChange = {
+            PrivateSession.set(context, it)
+            told = it
+        },
+        leading = {
+            CoverTile(TileColors.Incognito) {
+                Icon(MenuGlyphs.Incognito, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+        },
+    )
+    if (told) IncognitoDialog(onDismiss = { told = false })
 }
 
 /**

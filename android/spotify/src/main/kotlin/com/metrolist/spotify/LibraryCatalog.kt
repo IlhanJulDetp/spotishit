@@ -229,6 +229,7 @@ internal object LibraryCatalog {
         )
     }
 
+    /** The listener's playlists, each with whether it holds [trackId], which is the id of a track or the whole address of an episode. */
     suspend fun savePlaces(trackId: String): List<SavePlace> {
         val places = LinkedHashMap<String, SavePlace>()
         val waiting = ArrayDeque<String?>().apply { add(null) }
@@ -265,7 +266,7 @@ internal object LibraryCatalog {
             put("limit", SAVE_PLACES_PAGE)
             put("textFilter", "")
             if (folder != null) put("folderUri", folder)
-            putJsonArray("uris") { add("spotify:track:$trackId") }
+            putJsonArray("uris") { add(if (trackId.startsWith("spotify:")) trackId else "spotify:track:$trackId") }
         }
         return queryData("editablePlaylists", variables)?.obj("me")?.obj("editablePlaylists")
             ?: throw invalidAnswer("editablePlaylists")

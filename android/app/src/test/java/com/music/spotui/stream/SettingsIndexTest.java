@@ -73,8 +73,8 @@ public class SettingsIndexTest {
         assertNear("lyrics", "Show lyrics", 3);
         assertFirst("widget", "Widgets");
         assertFirst("theme", "Customize");
-        assertFirst("colours", "Colours");
-        assertFirst("colors", "Colours");
+        assertFirst("colours", "Colors");
+        assertFirst("colors", "Colors");
         assertFirst("skip silence", "Skip silence");
         assertFirst("wifi", "Wi-Fi quality");
         assertFirst("lock screen", "Lock screen");
@@ -95,8 +95,10 @@ public class SettingsIndexTest {
     public void typosAndSpellingStillFindTheSetting() {
         assertFirst("equalzer", "Equalizer");
         assertFirst("crosfade", "Crossfade");
-        assertFirst("normalize", "Volume levelling");
-        assertNear("favorites", "Keep favourites whole on Wi-Fi", 3);
+        assertFirst("normalize", "Volume leveling");
+        assertFirst("volume levelling", "Volume leveling");
+        assertNear("favourites", "Keep favorites whole on Wi-Fi", 3);
+        assertNear("favorites", "Keep favorites whole on Wi-Fi", 3);
     }
 
     @Test

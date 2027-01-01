@@ -45,7 +45,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +62,10 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.Lang
 import com.music.spotui.tvsync.PhoneDownloadCatalog
 import com.music.spotui.tvsync.RemoteDownloadEntry
+import com.music.spotui.ui.components.readWhole
+import com.music.spotui.ui.screens.MissingCover
 import com.music.spotui.ui.screens.songCount
+import com.music.spotui.ui.smart.rememberSmartPlaylists
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroBackground
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
@@ -72,7 +77,7 @@ import com.music.spotui.ui.viewmodel.PlayerViewModel
 /** The filter for the songs on the paired phone. Its pill also says how many there are, which can change while it is chosen. */
 private const val ON_PHONE = "On Phone"
 
-private data class TvLibraryCardItem(
+internal data class TvLibraryCardItem(
     val key: String,
     val title: String,
     val subtitle: String,
@@ -146,7 +151,9 @@ fun TvLibraryScreen(
     val likedCount = (likedResp as? Response.Success)?.data?.size
     val entries = (entriesResp as? Response.Success)?.data.orEmpty().tvCollections()
 
-    val gridItems = remember(entries, artists, likedCount, selectedFilter) {
+    val smart = rememberSmartPlaylists()
+
+    val gridItems = remember(entries, smart, artists, likedCount, selectedFilter) {
         val list = mutableListOf<TvLibraryCardItem>()
         if (selectedFilter == "All" || selectedFilter == "Playlists") {
             list += TvLibraryCardItem(
@@ -159,6 +166,7 @@ fun TvLibraryScreen(
                 category = "Playlists",
                 onOpen = onOpenLikedSongs,
             )
+            list += smartCards(smart, onOpenPlaylist)
         }
         for (entry in entries) {
             val cat = if (entry.isPlaylist) "Playlists" else "Albums"
@@ -266,7 +274,9 @@ fun TvLibraryScreen(
 @Composable
 private fun TvLibraryGridCard(item: TvLibraryCardItem, modifier: Modifier = Modifier) {
     val artShape = if (item.circular) CircleShape else RoundedCornerShape(10.dp)
+    var focused by remember { mutableStateOf(false) }
     Column(
+        modifier = Modifier.onFocusChanged { focused = it.hasFocus },
         horizontalAlignment = if (item.circular) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         TvFocusableSurface(
@@ -289,6 +299,7 @@ private fun TvLibraryGridCard(item: TvLibraryCardItem, modifier: Modifier = Modi
                 )
             } else {
                 TvImage(model = item.imageUrl, size = 160.dp, shape = artShape, contentDescription = item.title, modifier = Modifier.fillMaxSize())
+                if (item.imageUrl.isBlank()) MissingCover(Modifier.fillMaxSize().clip(artShape), 48.dp, artist = item.circular)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -300,7 +311,7 @@ private fun TvLibraryGridCard(item: TvLibraryCardItem, modifier: Modifier = Modi
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = if (item.circular) TextAlign.Center else TextAlign.Start,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().readWhole(item.title, focused),
         )
         if (!item.circular) {
             Spacer(Modifier.height(2.dp))
@@ -320,6 +331,7 @@ private fun TvLibraryGridCard(item: TvLibraryCardItem, modifier: Modifier = Modi
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.readWhole(item.subtitle, focused),
                 )
             }
         }
@@ -349,7 +361,7 @@ private fun PhoneDownloadsTvList(
                 focusedBorderColor = Color.White,
                 focusedScale = 1.01f,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
+            ) { focused ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -377,6 +389,7 @@ private fun PhoneDownloadsTvList(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.readWhole(entry.title, focused),
                         )
                         Text(
                             text = Lang.name(entry.singer),
@@ -384,6 +397,7 @@ private fun PhoneDownloadsTvList(
                             fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.readWhole(entry.singer, focused),
                         )
                     }
                     TvPhoneStreamBadge(entry.qualityLabel)

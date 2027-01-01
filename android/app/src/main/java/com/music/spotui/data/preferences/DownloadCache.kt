@@ -24,6 +24,7 @@ import com.music.spotui.lossless.LosslessCheck
 import com.music.spotui.lyrics.SpicyData
 import com.music.spotui.podcast.EpisodeDownloads
 import com.music.spotui.stream.DownloadFolder
+import com.music.spotui.stream.LyricsFile
 import com.music.spotui.stream.MusicFolder
 import com.music.spotui.stream.PlaybackArtwork
 import com.music.spotui.local.PlaylistFiles
@@ -126,7 +127,10 @@ fun removeDownload(context: Context, songId: String) {
     val index = index(context)
     index.get(songId)?.let { entry ->
         if (DownloadFolder.isDocument(entry.path)) DownloadFolder.remove(context, entry.path)
-        else runCatching { File(entry.path).delete() }
+        else {
+            runCatching { File(entry.path).delete() }
+            LyricsFile.remove(context, entry.path)
+        }
     }
     index.remove(songId)
     com.music.spotui.stream.DownloadRecognition.scheduleRefresh(context)
@@ -140,6 +144,7 @@ fun recognitionRevision(): kotlinx.coroutines.flow.StateFlow<Int> = recognitionR
 /** Signals Compose observers that recognized downloads should be re-evaluated. */
 fun bumpRecognitionRevision() {
     recognitionRevisionFlow.update { it + 1 }
+    com.music.spotui.desk.DeskLink.songsChanged()
 }
 
 /**

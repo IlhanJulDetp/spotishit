@@ -200,6 +200,7 @@ final class SettingsResults {
             case "Language" -> "language";
             case "Extensions" -> "extensions";
             case "Spotishit TV" -> "tv";
+            case "Computer" -> "computer";
             default -> "about";
         });
     }

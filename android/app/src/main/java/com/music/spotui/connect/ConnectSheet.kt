@@ -200,6 +200,35 @@ internal fun ColumnScope.ConnectSheetContent(picker: ConnectPicker) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
+        val roomContext = LocalContext.current
+        val roomStatus = com.music.spotui.room.rememberRoomBarStatus()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(role = Role.Button) {
+                    ConnectSheet.closed()
+                    com.music.spotui.room.RoomUi.show(roomContext)
+                }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Icon(
+                MenuGlyphs.Jam,
+                contentDescription = null,
+                tint = if (roomStatus != null) ZiroRed else ZiroTextPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+            Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
+                Text(
+                    roomStatus ?: Lang.t("Listen together"),
+                    color = if (roomStatus != null) ZiroRed else ZiroTextPrimary,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

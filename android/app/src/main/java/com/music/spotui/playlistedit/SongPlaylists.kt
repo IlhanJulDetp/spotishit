@@ -72,7 +72,7 @@ internal object SongPlaylists {
         return playlistIds.associateWith { playlistId ->
             val present = when {
                 holds != null -> if (playlistId in holds) trackIds.toSet() else emptySet()
-                else -> HomeCache.playlistSongs[playlistId]?.mapTo(HashSet()) { it.spotifyTrackId }.orEmpty()
+                else -> HomeCache.playlistSongs[playlistId]?.mapTo(HashSet(), PlaylistEdit::catalogId).orEmpty()
             }
             trackIds.filter { it !in present }
         }

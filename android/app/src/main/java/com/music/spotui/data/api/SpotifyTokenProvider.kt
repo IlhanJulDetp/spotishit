@@ -227,7 +227,9 @@ object SpotifyTokenProvider {
                     }
                     same
                 }
-                Log.e(TAG, "Failed to fetch Spotify token", error)
+                // Without a connection every page asks in vain; the reason is known then.
+                if (NetworkNotice.isOffline(context)) Log.w(TAG, "No Spotify token while offline")
+                else Log.e(TAG, "Failed to fetch Spotify token", error)
                 if (!sameSession) return@withLock Mint.SESSION_CHANGED
                 failures.incrementAndGet()
                 if (holdsLivingToken()) Mint.OK else Mint.FAILED

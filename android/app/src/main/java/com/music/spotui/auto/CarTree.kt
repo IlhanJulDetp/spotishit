@@ -35,12 +35,18 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.getDownloadedSongs
 import com.music.spotui.di.PhoneList
 import com.music.spotui.di.SpotifyPlaybackContext
+import com.music.spotui.hide.ChoiceStore
+import com.music.spotui.hide.HiddenSongs
+import com.music.spotui.library.Offered
 import com.music.spotui.podcast.Podcasts
+import com.music.spotui.smart.SmartPlaylists
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
+import com.music.spotui.ui.navigation.smartRoute
 import com.music.spotui.ui.repository.AppRepository
 import com.music.spotui.ui.screens.DownloadedList
+import com.music.spotui.ui.smart.withSmart
 import com.music.spotui.update.NetworkNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -53,9 +59,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The track list [listId] with its [songs] as a list that Now Playing can lead back to, when it is one that
- * [SpotifyPlaybackContext] cannot name: an album, the songs of an artist or the downloaded ones.
+ * [SpotifyPlaybackContext] cannot name: a smart playlist, an album, the songs of an
+ * artist or the downloaded ones.
  */
-internal fun carPage(listId: String, songs: List<SongsModel>): PhoneList? {
+internal fun carPage(context: Context, listId: String, songs: List<SongsModel>): PhoneList? {
+    CarIds.parsePlaylist(listId)?.takeIf { SmartPlaylists.isSmart(it) }?.let { id ->
+        return SmartPlaylists.find(context, id)?.let { PhoneList(it.name, smartRoute(id)) }
+    }
     CarIds.parseAlbum(listId)?.let { album ->
         val id = AlbumPageCache.ofSong(songs.firstOrNull()?.spotifyTrackId)
         return PhoneList(album.name, albumRoute(album.name, album.artist, id = id))
@@ -63,6 +73,10 @@ internal fun carPage(listId: String, songs: List<SongsModel>): PhoneList? {
     CarIds.parseTopTracks(listId)?.let { return PhoneList(it.name, artistRoute(it.name, it.id)) }
     return DownloadedList.takeIf { listId == CarIds.DOWNLOADS }
 }
+
+/** The catalog context of the playlist [id], or null for a smart playlist, which the catalog does not know. */
+internal fun contextOfPlaylist(id: String): SpotifyPlaybackContext? =
+    if (SmartPlaylists.isSmart(id)) null else SpotifyPlaybackContext.playlist(id)
 
 /**
  * The library tree that Android Auto shows, and the lookups behind car search and voice requests.
@@ -319,10 +333,10 @@ class CarTree(
             parentId == CarIds.DOWNLOADS -> getDownloadedSongs(context)
             parentId == CarIds.NEW_EPISODES -> newEpisodes()
             CarIds.parsePlaylist(parentId) != null ->
-                lastSuccess(repository.provideJoinedPlaylistSongs(CarIds.parsePlaylist(parentId)!!)).orEmpty()
+                shown(HiddenSongs.playlist(CarIds.parsePlaylist(parentId)!!), lastSuccess(repository.provideJoinedPlaylistSongs(CarIds.parsePlaylist(parentId)!!)).orEmpty())
             CarIds.parseAlbum(parentId) != null -> {
                 val album = CarIds.parseAlbum(parentId)!!
-                lastSuccess(repository.provideAlbumSongs(album.name, album.artist)).orEmpty()
+                shown(HiddenSongs.ANY_ALBUM, lastSuccess(repository.provideAlbumSongs(album.name, album.artist)).orEmpty())
             }
             CarIds.parseTopTracks(parentId) != null -> {
                 val artist = CarIds.parseTopTracks(parentId)!!
@@ -332,6 +346,12 @@ class CarTree(
             CarIds.parseSearch(parentId) != null -> search(CarIds.parseSearch(parentId)!!)?.songs.orEmpty()
             else -> null
         }
+    }
+
+    /** [songs] without those the listener hid in [list]; the car can start the app without its first page. */
+    private fun shown(list: String, songs: List<SongsModel>): List<SongsModel> {
+        ChoiceStore.open(context)
+        return HiddenSongs.without(list, songs)
     }
 
     /** The rows shown above the songs of [parentId]: a Shuffle row for lists of two or more songs. */
@@ -476,7 +496,7 @@ class CarTree(
         return if (entry.spotifyId == HomeCache.LIKED_SONGS_ID) {
             list(CarIds.LIKED, shuffle, SpotifyPlaybackContext.likedSongs())
         } else {
-            list(CarIds.playlist(entry.spotifyId), shuffle, SpotifyPlaybackContext.playlist(entry.spotifyId))
+            list(CarIds.playlist(entry.spotifyId), shuffle, contextOfPlaylist(entry.spotifyId))
         }
     }
 
@@ -556,7 +576,7 @@ class CarTree(
         val seedId = seed?.spotifyTrackId?.ifBlank { null } ?: radio.id.takeIf { radio.seed == CarIds.Seed.TRACK }
             ?: return@withContext null
         val recommended = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-            runCatching { repository.provideRecommendations(listOf(seedId)) }.getOrNull()
+            runCatching { Offered.songs(context, repository.provideRecommendations(listOf(seedId)), asItIs = true) }.getOrNull()
         }.orEmpty().filter { it.spotifyTrackId != seedId }
         if (recommended.isEmpty()) return@withContext null
         listOfNotNull(seed) + recommended
@@ -786,7 +806,7 @@ class CarTree(
     }
 
     private suspend fun libraryEntries(): List<LibraryEntry> = withContext(Dispatchers.IO) {
-        lastSuccess(repository.provideLibrary(), LOAD_TIMEOUT_MS).orEmpty()
+        withSmart(context, lastSuccess(repository.provideLibrary(), LOAD_TIMEOUT_MS).orEmpty())
     }
 
     private suspend fun overview(id: String, name: String): ArtistOverviewModel? = withContext(Dispatchers.IO) {

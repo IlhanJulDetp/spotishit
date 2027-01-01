@@ -43,6 +43,8 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         var heardMs = 0L
         var landed = false
         var starts = 0
+        /** The list this song is started from: its album, or its own address when the album is not known; null before that was asked. */
+        var list: String? = null
         var startAt = 0L
         var lastTickAt = 0L
         var lastProgressAt = 0L
@@ -57,6 +59,8 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         var confirming = false
         /** When Spotify last refused the page the licence of a song (elapsed time), or 0. */
         var noLicenceAt = 0L
+        /** Whether the last start named the song alone, without a list. */
+        var alone = false
         /** Whether Spotify's servers failed the last start (see [CatchupTries.notStarted]). */
         var refused = false
     }
@@ -86,6 +90,11 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
     var status = ""
         private set
     private var wasOnline = true
+    private var adResumedAt = 0L
+    /** Whether Spotify last refused a song named in a list and then took the same song alone. */
+    private var aloneFirst = false
+    /** When a waiting play last did not start (elapsed time), or a time long ago. */
+    private var notStartedAt = -CatchupTries.PROOF_MS
     private var startedUp = false
 
     /** Whether Spotishit plays, and when it last did (elapsed time). */
@@ -181,6 +190,8 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         else CatchupRules.blocker(conditions(manual, otherPlaying && now - otherCheckedAt < OTHER_CHECK_MS))
         if (reason != null) {
             sameLooks = if (reason == waitReason) sameLooks + 1 else 1
+            // A listener's log then tells why nothing is sent.
+            if (reason != waitReason) host.log("${CatchupRules.plays(mine.size)} not sent yet: $reason")
             waitReason = reason
             status = reason
             host.publish()
@@ -235,6 +246,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
             return
         }
         phase = Phase.PREPARING
+        waitReason = ""
         sessionSent = 0
         sessionNumber = 0
         sessionTotal = count
@@ -308,7 +320,21 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         host.publish()
     }
 
+    /**
+     * Asks Spotify to start [r]. The song is named as the only one of its album's list, in the form
+     * in which the mirror starts a song too, because Spotify refuses a song without a list (HTTP 403)
+     * on some accounts. The second try names the song alone.
+     */
     private fun sendStart(r: Replay) {
+        if (r.list == null) {
+            host.albumOf(r.trackId) { album ->
+                if (replay === r && r.list == null) {
+                    r.list = album ?: r.uri
+                    sendStart(r)
+                }
+            }
+            return
+        }
         val device = page.lentDevice()
         if (device == null) {
             stopReplay("Spotify lost its player; trying again soon", 2 * 60_000L, pausePage = false)
@@ -319,8 +345,10 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         r.startAt = host.elapsed()
         val position = r.plan[r.part].startMs
         page.lentRun("lowQuality")
-        host.log("starting ${r.uri} at $position ms (try ${r.starts})")
-        page.start(device, r.trackId, position) { result ->
+        val list = if ((r.starts == 1) != aloneFirst) MirrorList(r.list ?: r.uri, listOf(r.uri), 0) else null
+        r.alone = list == null
+        host.log("starting ${r.uri} at $position ms (try ${r.starts}, ${if (list == null) "alone" else "in a list"})")
+        page.start(device, r.trackId, position, list) { result ->
             if (replay === r && !r.landed) {
                 host.log("start refused: ${result.message}")
                 r.refused = result.retryable
@@ -349,6 +377,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
             return
         }
         val verdict = tries.notStarted(r.entryId, r.refused)
+        notStartedAt = host.elapsed()
         if (verdict.rests) {
             stopReplay("Waiting for Spotify to answer", rests.failed(), pausePage = true)
         } else {
@@ -360,10 +389,18 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
     fun onPageState(state: PlayCountPage.PageState) {
         val r = replay ?: return
         val now = host.elapsed()
-        if (state.ad) return
+        if (state.ad) {
+            if (state.paused && PlayCountRules.resumeAd(now, adResumedAt)) {
+                adResumedAt = now
+                host.log("advertisement item paused on the page: resumed so the replay can follow")
+                page.lentRun("resume")
+            }
+            return
+        }
         if (!r.landed) {
             if (state.uri == r.uri && !state.paused) {
                 r.landed = true
+                if (r.starts > 1) aloneFirst = r.alone
                 tries.started().forEach(::countTry)
                 phase = Phase.PLAYING
                 r.lastTickAt = now
@@ -578,6 +615,20 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         } else {
             endSession(reason, backoffMs)
         }
+    }
+
+    /**
+     * The page plays a song along with Spotishit. The plays that did not start shortly before failed
+     * because of themselves then, such as a song that Spotify does not have for this account, so their
+     * tries count. Without this a play that waits alone would be tried after each start of the app.
+     */
+    fun onSongPlayed() {
+        if (replay != null || host.elapsed() - notStartedAt >= CatchupTries.PROOF_MS) return
+        val own = tries.started()
+        if (own.isEmpty()) return
+        host.log("${CatchupRules.plays(own.size)} not served although other songs play: the try counts")
+        own.forEach(::countTry)
+        host.publish()
     }
 
     /** The earlier try of the waiting play [id] counts after all, now that Spotify plays another one. */

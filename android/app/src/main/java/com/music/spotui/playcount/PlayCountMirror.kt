@@ -104,7 +104,7 @@ object PlayCountMirror {
     fun settingChanged(context: Context) {
         init(context)
         main.post {
-            if (PlayCountSettings.enabled(context) && !PowerMode.saving(context)) Phone.sampleLocal() else mirror.switchOff()
+            if (PlayCountSettings.enabled(context) && !PowerMode.saving(context) && !com.music.spotui.play.PrivateSession.active(context)) Phone.sampleLocal() else mirror.switchOff()
         }
     }
 
@@ -119,6 +119,7 @@ object PlayCountMirror {
     @JvmStatic
     fun statusText(context: Context): String = when {
         !PlayCountSettings.enabled(context) -> "Off"
+        com.music.spotui.play.PrivateSession.active(context) -> "Incognito"
         signedOutSpDc != null && signedOutSpDc == SpotifySession.spDc(context) -> "The Spotify Web Player asked to sign in again"
         else -> mirror.songStatus()
             ?: mirror.notCounted?.let { "Not counting: $it" }
@@ -132,7 +133,7 @@ object PlayCountMirror {
     @JvmStatic
     fun onLocal(snapshot: ConnectSnapshot) {
         val context = app ?: return
-        if (!PlayCountSettings.enabled(context)) {
+        if (!PlayCountSettings.enabled(context) || com.music.spotui.play.PrivateSession.active(context)) {
             // Counting is off. The page was released and closed when the setting changed (see
             // settingChanged), so none of its checks run here: the WebView feature check loads the
             // WebView provider and the network checks call into the system. Spotify Catchup keeps

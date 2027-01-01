@@ -50,6 +50,8 @@ import org.robolectric.util.ReflectionHelpers
  */
 internal fun forgetEarlierTests() {
     ReflectionHelpers.setField(WearBridge, "started", false)
+    // A cover asked for in the last test answers a looper that is gone.
+    ReflectionHelpers.setField(WearBridge, "coverLoading", "")
     for (time in listOf("lastPublishAt", "pickRedirectUntil", "coverRetryAt", "speakerSince", "watchPositionAt")) {
         ReflectionHelpers.setField(WearBridge, time, 0L)
     }
@@ -70,6 +72,8 @@ class WearBridgeTest {
         ContextWrapper::class.java.getDeclaredField("mBase").apply { isAccessible = true }.set(app, context)
         MyApplication::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, app)
         SongPlayer.appCtx = context
+        // The cover of a song of earlier, which does not matter for the one that is shown.
+        ReflectionHelpers.setField(WearBridge, "coverMissing", "https://i.scdn.co/image/earlier")
         LikeQueue.workerEnabled = false
         SpotifyTokenProvider.tokenSource = { _, _ -> Result.success(SpotifyInternalToken("token", System.currentTimeMillis() + 3_600_000L)) }
         SpotifySession.changeSession(context, "watch-test", "")
@@ -124,7 +128,8 @@ class WearBridgeTest {
     fun aPausedPhoneWithADarkDisplayIsNotAskedAgainUntilSomethingChanges() {
         val main = shadowOf(Looper.getMainLooper())
         shadowOf(context.getSystemService(PowerManager::class.java)).turnScreenOn(false)
-        send(WearProtocol.Command.SPEAKER_PHONE + "1:0")
+        // The command itself would also start the song, whose failure without a network comes at any time.
+        ReflectionHelpers.setField(WearBridge, "speaker", "phone")
         state.updateSongState("", song(1).title, song(1).singer, false, 1, 0, "Album")
         WearBridge.ensure(context)
         main.idleFor(Duration.ofMinutes(2))

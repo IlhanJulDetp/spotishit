@@ -17,6 +17,9 @@ import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.dj.DjUi
 import com.music.spotui.library.FindText
 import com.music.spotui.library.FolderTree
+import com.music.spotui.podcast.SavedEpisodes
+import com.music.spotui.smart.SmartPlaylists
+import com.music.spotui.stream.Lang
 import java.util.Locale
 
 /** The entries the app adds itself: Liked Songs, Downloaded, Cached and Google Drive. */
@@ -26,6 +29,9 @@ private val SHORTCUTS = setOf(
     HomeCache.CACHED_ID,
     HomeCache.DRIVE_ID,
 )
+
+/** What "Your Episodes" holds, in place of the name of the account it belongs to. */
+private const val SAVED_EPISODES = "Saved & downloaded episodes"
 
 /** Separator between the item kind and the owner in playlist subtitles. */
 private const val SUBTITLE_SEPARATOR = '•'
@@ -40,7 +46,11 @@ private const val SUBTITLE_SEPARATOR = '•'
  * query matches every row. [filter] selects the entry kinds. [playlistOwnerFilter]
  * and [accountName] restrict playlists only under [LibraryFilter.PLAYLISTS]; the
  * owner restriction is ignored under [LibraryFilter.ALL], as in the shipped build.
- * Artists appear only for [LibraryFilter.ALL] and [LibraryFilter.ARTISTS].
+ * Artists appear only for [LibraryFilter.ALL] and [LibraryFilter.ARTISTS]. [podcasts] are the rows of
+ * [podcastRows] in the order they are to be shown in; [LibraryFilter.PODCASTS] shows them below "Your
+ * Episodes", [LibraryFilter.ALL] among the other entries.
+ *
+ * [LibraryFilter.DOWNLOADED] shows the entries whose ids are [downloaded] and the list of all downloaded songs.
  *
  * The folders of [tree] stand in for the playlists they hold ([foldLibrary]) while playlists are
  * shown without an owner restriction or a query. A query looks in every folder and lists the
@@ -58,8 +68,15 @@ fun buildLibraryUiItems(
     tree: FolderTree = FolderTree.EMPTY,
     freshFolders: Set<String> = emptySet(),
     hidden: Set<String> = emptySet(),
+    podcasts: List<LibraryUiItem> = emptyList(),
+    downloaded: Set<String> = emptySet(),
 ): List<LibraryUiItem> {
     val trimmedQuery = query.trim()
+    if (filter == LibraryFilter.PODCASTS) {
+        val saved = entries.filter { SavedEpisodes.isList(it.spotifyId) }.map { LibraryUiItem.Entry(it, Lang.t(SAVED_EPISODES)) }
+        val (pinned, rest) = (saved + podcasts).filter { matches(it, trimmedQuery) }.distinctBy { it.stableKey }.partition(::isPinnedItem)
+        return pinned.sortedBy { LibraryPins.pinned.indexOf(it.stableKey) } + rest
+    }
     if (filter == LibraryFilter.PLAYLISTS && playlistOwnerFilter == PlaylistOwnerFilter.FOLDERS) {
         val folders = (if (trimmedQuery.isBlank()) foldLibrary(entries.map { LibraryUiItem.Entry(it) }, tree, null, freshFolders) else tree.folders.map { LibraryUiItem.Folder(it) })
             .filterIsInstance<LibraryUiItem.Folder>()
@@ -79,10 +96,11 @@ fun buildLibraryUiItems(
                 LibraryFilter.ALBUMS -> !entry.isPlaylist
                 LibraryFilter.ARTISTS -> false
                 LibraryFilter.PODCASTS -> false
+                LibraryFilter.DOWNLOADED -> entry.spotifyId in downloaded || entry.spotifyId == HomeCache.DOWNLOADS_ID
                 LibraryFilter.ON_THIS_PHONE -> false
             }
         }
-        .map { LibraryUiItem.Entry(it) }
+        .map { if (SavedEpisodes.isList(it.spotifyId)) LibraryUiItem.Entry(it, Lang.t("Playlist") + " • " + Lang.t(SAVED_EPISODES)) else LibraryUiItem.Entry(it) }
         .filter { matches(it, trimmedQuery) }
         .toList()
     val foldable = tree.folders.isNotEmpty() &&
@@ -108,7 +126,8 @@ fun buildLibraryUiItems(
         null
     }
     val pinnedDj = dj?.takeIf(::isPinnedItem)
-    val rows = entryItems + artistItems + listOfNotNull(pinnedDj)
+    val podcastItems = if (filter == LibraryFilter.ALL) podcasts.filter { matches(it, trimmedQuery) } else emptyList()
+    val rows = entryItems + podcastItems + artistItems + listOfNotNull(pinnedDj)
     val (pinned, rest) = rows.partition(::isPinnedItem)
     val sortedRest = sortedRows(rest, sortOrder)
 
@@ -221,7 +240,8 @@ internal fun moveLibraryItem(
 }
 
 /**
- * True when a playlist entry passes the owner restriction. The [SHORTCUTS] always pass. The owner
+ * True when a playlist entry passes the owner restriction. The [SHORTCUTS] always pass, and smart
+ * playlists are always the listener's own. The owner
  * is the text after the bullet separator in the subtitle.
  */
 private fun matchesOwnerFilter(
@@ -234,7 +254,7 @@ private fun matchesOwnerFilter(
     val owner = entry.subtitle.substringAfter(SUBTITLE_SEPARATOR, "").trim()
     return when (ownerFilter) {
         PlaylistOwnerFilter.ALL, PlaylistOwnerFilter.FOLDERS -> true
-        PlaylistOwnerFilter.BY_YOU -> accountName.isNotBlank() &&
+        PlaylistOwnerFilter.BY_YOU -> SmartPlaylists.isSmart(entry.spotifyId) || accountName.isNotBlank() &&
             (owner.equals(accountName, ignoreCase = true) ||
                 owner.contains(accountName, ignoreCase = true))
         PlaylistOwnerFilter.BY_SPOTIFY -> owner.contains("Spotify", ignoreCase = true) ||
@@ -269,17 +289,23 @@ fun playlistNames(entries: List<LibraryEntry>): List<String> =
  */
 private fun matches(item: LibraryUiItem, query: String): Boolean {
     val find = FindText(query)
-    return find.isIn(item.title, item.subtitle) || item is LibraryUiItem.Entry && find.isIn(item.value.artists)
+    return when (item) {
+        is LibraryUiItem.Show -> find.isIn(item.title, item.value.publisher)
+        is LibraryUiItem.NewEpisodes -> find.isIn(item.title)
+        is LibraryUiItem.Entry -> find.isIn(item.title, item.subtitle) || find.isIn(item.value.artists)
+        else -> find.isIn(item.title, item.subtitle)
+    }
 }
 
 /**
- * The sort key used by [LibrarySortOrder.CREATOR]: the artist name for artists,
+ * The sort key used by [LibrarySortOrder.CREATOR]: the artist name for artists, the publisher for podcasts,
  * the owner after the bullet separator for entries. Keys are lowercased with [Locale.ROOT].
  */
 private fun creatorSortKey(item: LibraryUiItem): String = when (item) {
-    is LibraryUiItem.Artist, is LibraryUiItem.Folder, is LibraryUiItem.Missing -> item.title.lowercase(Locale.ROOT)
+    is LibraryUiItem.Show -> item.value.publisher.lowercase(Locale.ROOT)
     is LibraryUiItem.Entry -> item.value.subtitle
         .substringAfter(SUBTITLE_SEPARATOR, item.value.subtitle)
         .trim()
         .lowercase(Locale.ROOT)
+    else -> item.title.lowercase(Locale.ROOT)
 }

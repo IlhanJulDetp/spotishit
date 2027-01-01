@@ -84,8 +84,8 @@ class MainActivity : ComponentActivity() {
     /** Incoming `.sxt` or `spotishit://extension/<id>` intent consumed by [App]. */
     private val externalExtensionIntent = mutableStateOf<Intent?>(null)
 
-    /** Incoming `spotishit://tv-pair?...` QR link scanned on Mobile and consumed by [App]. */
-    private val tvPairUri = mutableStateOf<String?>(null)
+    /** Incoming `spotishit://tv-pair?...` or `spotishit://pc-link?...` QR link scanned on Mobile and consumed by [App]. */
+    private val pairUri = mutableStateOf<String?>(null)
 
     private var tvModeActive = false
 
@@ -138,9 +138,7 @@ class MainActivity : ComponentActivity() {
         // The record of covers shown before is read off the main thread before the first cover asks.
         com.music.spotui.ui.components.ArtworkSeen.preload(this)
         val lowRamPhone = !tvModeActive && com.music.spotui.cache.BackgroundBudget.lowEndDevice(this)
-        if (com.music.spotui.stream.DirectDeviceVerdict.unavailable(this)) {
-            // The license service refuses this device's DRM module, so nothing is prepared.
-        } else if (!lowRamPhone ||
+        if (!lowRamPhone ||
             com.music.spotui.stream.PluginRoutes.sourceRows(this).firstOrNull()?.providerId ==
                 com.music.spotui.plugin.host.registry.ProviderDefaults.DIRECT_ID
         ) {
@@ -187,9 +185,11 @@ class MainActivity : ComponentActivity() {
         widgetIntent.value = launchIntent?.takeIf { it.hasExtra(WidgetLinks.EXTRA_KIND) }
         extensionsRoute.value = launchIntent?.getStringExtra(EXTRA_EXTENSIONS_ROUTE)
         externalExtensionIntent.value = launchIntent?.takeIf { isExternalExtensionIntent(it) }
-        tvPairUri.value = extractTvPairUri(launchIntent)
+        pairUri.value = extractPairUri(launchIntent)
         openCatchupIfAsked(launchIntent)
+        openRoomIfAsked(launchIntent)
         restoreSession()
+        if (!tvModeActive && welcomeDone) com.music.spotui.device.PlayOnOpen.opened(this, launchIntent)
         if (tvModeActive) {
             setContentView(PartialComposeView(this) { com.music.spotui.ui.tv.TvApp() })
         } else {
@@ -201,8 +201,8 @@ class MainActivity : ComponentActivity() {
                         onExtensionsRouteConsumed = { extensionsRoute.value = null },
                         externalExtensionIntent = externalExtensionIntent.value,
                         onExternalExtensionIntentConsumed = { externalExtensionIntent.value = null },
-                        tvPairUri = tvPairUri.value,
-                        onTvPairUriConsumed = { tvPairUri.value = null },
+                        pairUri = pairUri.value,
+                        onPairUriConsumed = { pairUri.value = null },
                     )
                 }
             }
@@ -244,8 +244,24 @@ class MainActivity : ComponentActivity() {
         if (isExternalExtensionIntent(intent)) {
             externalExtensionIntent.value = intent
         }
-        extractTvPairUri(intent)?.let { tvPairUri.value = it }
+        extractPairUri(intent)?.let { pairUri.value = it }
         openCatchupIfAsked(intent)
+        openRoomIfAsked(intent)
+        if (!tvModeActive) com.music.spotui.device.PlayOnOpen.opened(this, intent)
+    }
+
+    /** Opens a Jam join confirmation from an invite link, or the Jam sheet from a notification. */
+    private fun openRoomIfAsked(intent: Intent?) {
+        if (intent == null || tvModeActive) return
+        if (intent.getBooleanExtra(com.music.spotui.room.RoomNotification.EXTRA_OPEN_ROOM, false)) {
+            intent.removeExtra(com.music.spotui.room.RoomNotification.EXTRA_OPEN_ROOM)
+            com.music.spotui.room.RoomUi.openFromNotification(this)
+            return
+        }
+        if (intent.action == Intent.ACTION_VIEW) {
+            val uriText = intent.dataString ?: return
+            com.music.spotui.room.RoomUi.handleInviteUri(uriText)
+        }
     }
 
     /** The Spotify Catchup notification opens the app at the Catchup page. */
@@ -270,12 +286,15 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // The battery saving modes hold the display at 60 Hz while Spotishit is in front.
         com.music.spotui.power.PowerMode.applyWindow(this)
+        // Incognito that ran out in the background gives the app its colours back.
+        com.music.spotui.play.PrivateSession.active(this)
         ForegroundTrim.started(this)
         SpotifyWebPlayer.onHostStarted(this)
         // Also after a visit to the system settings, where access to the music may have been given.
         if (AppModes.localEnabled(this) || LocalLibraryStore.outdated) LocalLibraryStore.ensureStarted(this)
         com.music.spotui.ui.notification.PhoneCovers.askAgain()
         if (!tvModeActive) {
+            com.music.spotui.alarm.AlarmPage.openIfRinging(this)
             com.music.spotui.cache.PredictiveCache.onForeground()
             com.music.spotui.stream.ProviderBridge.current().prepareAgain(this)
             com.music.spotui.ui.HiddenUiRelease.started(this)
@@ -283,6 +302,7 @@ class MainActivity : ComponentActivity() {
             UpdateNotice.started(this)
             NetworkNotice.started(this)
         }
+        com.music.spotui.room.RoomSession.opened(this)
     }
 
     override fun onStop() {
@@ -295,6 +315,8 @@ class MainActivity : ComponentActivity() {
             UpdateNotice.stopped()
             NetworkNotice.stopped()
             com.music.spotui.drive.DriveJobs.appHidden(this)
+            // The alarm's page has its words and colour from here; both can have changed.
+            com.music.spotui.alarm.AlarmSettings.follow(this)
             if (!com.music.spotui.di.SongPlayer.playsOrWaits()) com.music.spotui.stream.ProviderBridge.current().stopPreparing()
         } else {
             // On TV the window helper is not used, so the app is reported as hidden here; otherwise
@@ -321,16 +343,8 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (tvModeActive && event.action == KeyEvent.ACTION_DOWN && com.music.spotui.ui.tv.TvMediaKeys.press(event)) return true
-        // While a Cast speaker is the output, the volume keys change the speaker's volume.
-        if (com.music.spotui.cast.SpeakerCast.active &&
-            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-        ) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                com.music.spotui.cast.SpeakerCast.adjustVolume(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
-                com.music.spotui.cast.CastVolumeNotice.show(this)
-            }
-            return true
-        }
+        // A Cast speaker and a DAC that the app drives itself have a volume of their own.
+        if (com.music.spotui.audio.OutputVolumeNotice.onKey(window, event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_DOWN && SpotifyWebPlayer.browserVisible) {
                 consumedBrowserBackKey = true
@@ -352,11 +366,11 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun extractTvPairUri(intent: Intent?): String? {
+    private fun extractPairUri(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_VIEW) return null
         val data = intent.data ?: return null
         if (data.scheme.equals("spotishit", ignoreCase = true) &&
-            data.host.equals("tv-pair", ignoreCase = true)
+            (data.host.equals("tv-pair", ignoreCase = true) || data.host.equals("pc-link", ignoreCase = true) && !tvModeActive)
         ) {
             return data.toString()
         }

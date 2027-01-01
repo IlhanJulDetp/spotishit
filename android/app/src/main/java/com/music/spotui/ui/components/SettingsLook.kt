@@ -297,6 +297,7 @@ fun SettingsSwitchRow(
     onChange: (Boolean) -> Unit,
     icon: String? = null,
     subtitle: String = "",
+    leading: (@Composable () -> Unit)? = null,
 ) {
     SettingsRow(
         title = title,
@@ -305,6 +306,7 @@ fun SettingsSwitchRow(
         icon = icon,
         subtitle = subtitle,
         chevron = false,
+        leading = leading,
         trailing = {
             Switch(
                 checked = checked,

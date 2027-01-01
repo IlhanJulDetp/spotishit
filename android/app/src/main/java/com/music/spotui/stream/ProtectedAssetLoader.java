@@ -60,68 +60,72 @@ final class ProtectedAssetLoader {
         thread.start();
         try {
             String gid = Drmare.gid(trackId);
-            step("metadata-request");
-            String response = Drmare.metadata(gid, bearer);
-            trace("metadata response received; chars=" + response.length());
-            step("metadata-parse");
-            JSONObject metadata = new JSONObject(response);
-            String responseGid = metadata.optString("gid");
-            boolean gidMatches = ProtectedPolicy.gid(responseGid, gid);
-            String gidShape;
-            if (responseGid.matches("[0-9a-fA-F]{32}")) {
-                gidShape = "hex32";
-            } else if (responseGid.matches("[A-Za-z0-9+/]{22}==")) {
-                gidShape = "base64-16-bytes";
-            } else {
-                gidShape = "other-length-" + responseGid.length();
-            }
-            trace("metadata summary; gidPresent=" + metadata.has("gid") + " gidShape=" + gidShape
-                    + " gidMatches=" + gidMatches + " durationPresent=" + metadata.has("duration")
-                    + " fileArray=" + (metadata.optJSONArray("file") != null)
-                    + " alternativeArray=" + (metadata.optJSONArray("alternative") != null));
-            step("metadata-identity");
-            if (!gidMatches) {
-                throw new IllegalStateException("exact metadata identity unavailable");
-            }
-            long durationMs = metadata.optLong("duration");
-            step("metadata-duration");
-            trace("metadataDurationMs=" + durationMs + " expectedDurationMs=" + expectedDuration);
-            if (!ProtectedPolicy.duration(durationMs, expectedDuration)) {
-                throw new IllegalStateException("metadata duration mismatch");
-            }
-            JSONArray files = metadata.optJSONArray("file");
-            step("metadata-assets");
             ArrayList<String> assets = new ArrayList<>();
-            int bestBitrate = Integer.MAX_VALUE;
-            if (files != null) {
-                // Every entry is considered; only the first MAX_ASSETS are traced.
-                for (int i = 0; i < files.length(); i++) {
-                    JSONObject file = files.optJSONObject(i);
-                    if (file == null) {
-                        continue;
-                    }
-                    String fileId = file.optString("file_id");
-                    String format = file.optString("format");
-                    if (i < MAX_ASSETS) {
-                        trace("asset index=" + i
-                                + " format=" + (format.matches("[A-Z0-9_]{1,48}") ? format : "unknown")
-                                + " validFileId=" + fileId.matches(FILE_ID_PATTERN)
-                                + " supported=" + ProtectedPolicy.asset(fileId, format));
-                    }
-                    if (ProtectedPolicy.asset(fileId, format)) {
-                        int bitrate = Drmare.formatBitrate(format);
-                        if (bitrate <= 0 || bitrate >= bestBitrate) {
-                            assets.add(fileId);
-                        } else {
-                            assets.add(0, fileId);
-                            bestBitrate = bitrate;
+            if (expectedDuration <= 0L) {
+                step("metadata-request");
+                String response = Drmare.metadata(gid, bearer);
+                trace("metadata response received; chars=" + response.length());
+                step("metadata-parse");
+                JSONObject metadata = new JSONObject(response);
+                String responseGid = metadata.optString("gid");
+                boolean gidMatches = ProtectedPolicy.gid(responseGid, gid);
+                String gidShape;
+                if (responseGid.matches("[0-9a-fA-F]{32}")) {
+                    gidShape = "hex32";
+                } else if (responseGid.matches("[A-Za-z0-9+/]{22}==")) {
+                    gidShape = "base64-16-bytes";
+                } else {
+                    gidShape = "other-length-" + responseGid.length();
+                }
+                trace("metadata summary; gidPresent=" + metadata.has("gid") + " gidShape=" + gidShape
+                        + " gidMatches=" + gidMatches + " durationPresent=" + metadata.has("duration")
+                        + " fileArray=" + (metadata.optJSONArray("file") != null)
+                        + " alternativeArray=" + (metadata.optJSONArray("alternative") != null));
+                step("metadata-identity");
+                if (!gidMatches) {
+                    throw new IllegalStateException("exact metadata identity unavailable");
+                }
+                long durationMs = metadata.optLong("duration");
+                step("metadata-duration");
+                trace("metadataDurationMs=" + durationMs + " expectedDurationMs=" + expectedDuration);
+                if (!ProtectedPolicy.duration(durationMs, expectedDuration)) {
+                    throw new IllegalStateException("metadata duration mismatch");
+                }
+                JSONArray files = metadata.optJSONArray("file");
+                step("metadata-assets");
+                int bestBitrate = Integer.MAX_VALUE;
+                if (files != null) {
+                    // Every entry is considered; only the first MAX_ASSETS are traced.
+                    for (int i = 0; i < files.length(); i++) {
+                        JSONObject file = files.optJSONObject(i);
+                        if (file == null) {
+                            continue;
+                        }
+                        String fileId = file.optString("file_id");
+                        String format = file.optString("format");
+                        if (i < MAX_ASSETS) {
+                            trace("asset index=" + i
+                                    + " format=" + (format.matches("[A-Z0-9_]{1,48}") ? format : "unknown")
+                                    + " validFileId=" + fileId.matches(FILE_ID_PATTERN)
+                                    + " supported=" + ProtectedPolicy.asset(fileId, format));
+                        }
+                        if (ProtectedPolicy.asset(fileId, format)) {
+                            int bitrate = Drmare.formatBitrate(format);
+                            if (bitrate <= 0 || bitrate >= bestBitrate) {
+                                assets.add(fileId);
+                            } else {
+                                assets.add(0, fileId);
+                                bestBitrate = bitrate;
+                            }
                         }
                     }
                 }
+                trace("rootFileCount=" + (files == null ? 0 : files.length())
+                        + " eligibleAssetCount=" + assets.size());
+                ProtectedAlternatives.protectedAssets(assets, trackId, bearer, expectedDuration);
+            } else {
+                trace("metadata request skipped; queue row has durationMs=" + expectedDuration);
             }
-            trace("rootFileCount=" + (files == null ? 0 : files.length())
-                    + " eligibleAssetCount=" + assets.size());
-            ProtectedAlternatives.protectedAssets(assets, trackId, bearer, expectedDuration);
             if (assets.isEmpty()) {
                 if (!stillWanted.getAsBoolean()) {
                     trace("manifest resolution stopped: request superseded or fallback deferred");

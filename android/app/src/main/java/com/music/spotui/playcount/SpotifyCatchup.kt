@@ -103,6 +103,7 @@ object SpotifyCatchup {
         override fun onPageCommand(dealerText: String) = sender.onPageCommand(dealerText)
         override fun onPageRefused() = sender.onPageRefused()
         override fun onPageGone() = sender.onPageGone()
+        override fun onSongPlayed() = sender.onSongPlayed()
     }
 
     /** See [CatchupRecorder.onLocalUncounted]. */
@@ -413,6 +414,11 @@ object SpotifyCatchup {
             val song = state.queue.value.getOrNull(state.songIndex.value) ?: return null
             if (song.spotifyTrackId != trackId && !song.url.contains(trackId)) return null
             return Triple(state.title.value, state.singer.value, state.coverUri.value)
+        }
+
+        override fun albumOf(trackId: String, done: (String?) -> Unit) = worker.execute {
+            val id = runCatching { com.music.spotui.stream.CatalogReads.track(trackId)?.album?.id }.getOrNull()
+            main.post { done(id?.takeIf { it.isNotBlank() }?.let { "spotify:album:$it" }) }
         }
 
         override fun online(): Boolean = runCatching {

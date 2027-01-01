@@ -155,6 +155,9 @@ internal fun resolveNetworkNoticeSpec(banner: NetworkBannerState): NetworkNotice
     if (banner.state == NetworkState.ONLINE) return null
     // Offline mode was chosen by the listener and is shown on Home; no notice is needed.
     if (banner.reason == "offline_mode") return null
+    // The phone's own estimate makes the app load less ahead. It is only a guess, so nothing is said
+    // before a request or a song was slow.
+    if (banner.reason.startsWith(NetworkQualityEngine.LOW_ESTIMATE)) return null
     val recovering = banner.state == NetworkState.OFFLINE && !banner.offline && banner.reason != "forced_test"
     return when {
         recovering -> NetworkNoticeSpec("Back online", NetworkNoticeTone.RECOVERED)

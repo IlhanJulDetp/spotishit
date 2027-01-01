@@ -47,6 +47,7 @@ import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.dj.DjUi
 import com.music.spotui.library.LibraryFolders
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.modes.AppModes
 import com.music.spotui.net.DataMode
 import com.music.spotui.podcast.SavedEpisodes
@@ -145,8 +146,9 @@ private fun AccountLibrary(
     val tree = remember(folders, smart) { folders.with(smart) }
     val freshFolders = LibraryFolders.fresh
     val leaving = LibraryFolders.leaving
-    val defaultItems = remember(entries, artists, filter, query, sortOrder, owner, account.name, unpinnedKey, pinnedKey, tree, freshFolders, leaving, podcasts, downloaded) {
-        buildLibraryUiItems(entries, artists, filter, query, sortOrder, owner, account.name, tree, freshFolders, leaving, podcasts, downloaded)
+    val played = LibraryRecents.times(context)
+    val defaultItems = remember(entries, artists, filter, query, sortOrder, owner, account.name, unpinnedKey, pinnedKey, tree, freshFolders, leaving, podcasts, downloaded, played) {
+        buildLibraryUiItems(entries, artists, filter, query, sortOrder, owner, account.name, tree, freshFolders, leaving, podcasts, downloaded, played)
     }
     val order = view.order
     // The podcasts have an order of their own.
@@ -162,7 +164,7 @@ private fun AccountLibrary(
         } else {
             buildLibraryUiItems(
                 entries, artists, LibraryFilter.ALL, "", sortOrder,
-                tree = tree, freshFolders = freshFolders, hidden = leaving, podcasts = podcasts,
+                tree = tree, freshFolders = freshFolders, hidden = leaving, podcasts = podcasts, played = played,
             )
         }
         view.startEditing((order + allItems.map { it.stableKey }).distinct())

@@ -21,6 +21,8 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import androidx.lifecycle.SavedStateHandle
+import com.music.spotui.desk.DeskStore
+import com.music.spotui.desk.LinkedDesk
 import com.music.spotui.modes.AppModes
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -52,6 +54,19 @@ class SettingsLinksTest {
         }
     }
 
+    /** Spotishit Desktop is not released, so its page is only offered where a computer is linked. */
+    @Test
+    fun theComputerRowNeedsALinkedComputer() {
+        val context = RuntimeEnvironment.getApplication()
+        assertNull(find(settings(SavedStateHandle()), "Computer"))
+        DeskStore.put(context, LinkedDesk(pairId = "pair", deskId = "desk", name = "PC", key = ""))
+        try {
+            assertNotNull(find(settings(SavedStateHandle()), "Computer"))
+        } finally {
+            DeskStore.remove(context, "pair")
+        }
+    }
+
     @Test
     fun settingsReturnsToThePageThatWasLeft() {
         assertNotNull(find(settings(SavedStateHandle(mapOf("page" to "Appearance"))), "Customize"))
@@ -74,7 +89,7 @@ class SettingsLinksTest {
     @Test
     fun everyPageIsOpenedAgain() {
         // These lead to screens of their own, which the app's navigation keeps.
-        val elsewhere = setOf("Extensions", "Listening history", "Spotishit TV", "Computer", "Customize", "Google Drive")
+        val elsewhere = setOf("Extensions", "Listening history", "Spotishit TV", "Customize", "Google Drive")
         val pages = SettingsIndex.entries().filter { it.row == null }.map { it.title } - elsewhere
         pages.forEach { name ->
             val place = SavedStateHandle(mapOf("page" to name))

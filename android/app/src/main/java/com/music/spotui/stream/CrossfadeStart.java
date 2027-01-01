@@ -538,7 +538,7 @@ public final class CrossfadeStart {
             fade = CrossfadeTiming.fadeInto(fade, standbyReady
                     ? CrossfadeTiming.clockTime(p.player.getDuration(), p.player.getPlaybackParameters().speed)
                     : CrossfadeTiming.clockTime(song.getDurationMs(), speed));
-            if (p != null && SystemClock.elapsedRealtime() - p.begun > 28000L && !standbyReady) {
+            if (p != null && !standbyReady && loadsTooLong(p, SystemClock.elapsedRealtime())) {
                 failure(p, new IllegalStateException("incoming preparation timed out"));
                 delay = CrossfadeTiming.MAX_PLAYING_WAIT_MS;
                 return;
@@ -772,8 +772,26 @@ public final class CrossfadeStart {
         } catch (Throwable error) { MAIN.post(() -> failure(p, error)); }
     }
 
+    /**
+     * Whether the player of [p] has been loading for so long that another attempt is due. The search for
+     * a source has no limit here: each source has its own, and with several that do not have the song the
+     * one that does may answer late, which is still before the current song ends.
+     */
+    private static boolean loadsTooLong(Pending p, long now) {
+        return p.player != null && now - p.begun > 28000L;
+    }
+
+    /** Whether the answer for [p] comes too late to be used. One that still waits makes way for a new attempt. */
+    private static boolean outdated(Pending p) {
+        if (pending != p) return true;
+        if (p.epoch == epoch && p.bearer.equals(NbStream.bearer()) && p.account.equals(NativePrefetch.account())) return false;
+        cancel();
+        return true;
+    }
+
     /** Creates the standby player of [p] and records which song it plays. */
     private static void createStandby(Context context, Pending p) {
+        p.begun = SystemClock.elapsedRealtime();
         p.bundle = SongPlayer.INSTANCE.createPlayerWithFilter(context, false);
         p.player = p.bundle.getPlayer();
         p.identity = SongPlayer.INSTANCE.identify(p.player, p.query, p.song.getId());
@@ -796,7 +814,7 @@ public final class CrossfadeStart {
     }
 
     private static void preparePlugin(Context context, Pending p, SongPlayer.PluginStandby standby) {
-        if (pending != p || p.epoch != epoch || !p.bearer.equals(NbStream.bearer()) || !p.account.equals(NativePrefetch.account())) {
+        if (outdated(p)) {
             standby.close();
             return;
         }
@@ -831,7 +849,7 @@ public final class CrossfadeStart {
     private static void prepareFromDevice(
             Context context, Pending p, String source, String quality,
             java.util.function.Supplier<androidx.media3.exoplayer.source.MediaSource> media) {
-        if (pending != p || p.epoch != epoch || !p.bearer.equals(NbStream.bearer()) || !p.account.equals(NativePrefetch.account())) return;
+        if (outdated(p)) return;
         try {
             p.fromDevice = true;
             p.source = source;
@@ -850,7 +868,7 @@ public final class CrossfadeStart {
     }
 
     private static void prepare(Context context, Pending p, String path) {
-        if (pending != p || p.epoch != epoch || !p.bearer.equals(NbStream.bearer()) || !p.account.equals(NativePrefetch.account())) return;
+        if (outdated(p)) return;
         try {
             p.quality = p.source.equals("Spotify") ? "AAC" : p.source.equals("Local") ? "Offline" : p.cachedLocal ? "Cached" : "";
             if (p.source.equals("Downloaded")) {
@@ -930,9 +948,8 @@ public final class CrossfadeStart {
         if (isHeard) {
             // Its sound plays already, behind the last sample of the song before.
             SongPlayer.keepDecoded(p.player);
-            PlayerVolume.exo(p.player, 1f);
         } else if (fade <= 0 && !bassSwap) {
-            stopSkippedOutgoing(p);
+            stopOutgoing(p);
             SongPlayer.prepareBoundaryOffload(context, p.player);
         }
         if (p.directAsset == null && !isHeard) {
@@ -952,6 +969,9 @@ public final class CrossfadeStart {
         // Tempo match: the incoming song plays at the outgoing song's tempo during the blend.
         float speed = timing == null || fade <= 0 ? 1f : timing.getIncomingSpeed();
         if (Math.abs(speed - 1f) > 0.001f) SoundFx.tempo(p.player, speed);
+        // Nothing is faded in here, so the output opens with its full volume: some audio chips do not take
+        // a volume that changes while they start, and the song would count on in silence until a jump.
+        if (fade <= 0) PlayerVolume.exo(p.player, 1f);
         if (playsNow) p.player.setPlayWhenReady(true);
         pending = null; adopted = p;
         if (fade > 0) com.music.spotui.automix.Transitions.used(style);
@@ -992,25 +1012,24 @@ public final class CrossfadeStart {
     }
 
     /**
-     * A manual skip adopts the standby while the outgoing player is only paused, so its audio
-     * track is still open. When that player may use hardware offload, its track can be an
-     * offloaded one, and the platform keeps one offloaded stream per output: an incoming player
-     * given offload while it is open can invalidate it or be invalidated by it. The outgoing
-     * player is therefore stopped here, before the incoming one is configured and started;
-     * finalizeCrossfade releases it afterwards as before. A player that played to the end of its
-     * track, a parked Direct session (no longer the main player) and a Direct-owned player
+     * The standby is adopted while the audio track of the outgoing player is still open: a skip only
+     * pauses that player, and one that played to the end keeps its track until it is released. When
+     * that player may use hardware offload, its track can be an offloaded one, and the platform keeps
+     * one offloaded stream per output: an incoming player given offload while it is open can
+     * invalidate it or be invalidated by it. The outgoing player is therefore stopped here, before
+     * the incoming one is configured and started; finalizeCrossfade releases it afterwards as
+     * before. A parked Direct session (no longer the main player) and a Direct-owned player
      * (never offloaded, and possibly still capturing) are left as they are.
      */
-    static void stopSkippedOutgoing(Pending p) {
+    static void stopOutgoing(Pending p) {
         try {
             ExoPlayer player = p.outgoing;
             if (player == null || player != SongPlayer.INSTANCE.activeExoPlayer()) return;
-            if (player.getPlaybackState() == Player.STATE_ENDED) return;
             if (player.getTrackSelectionParameters().audioOffloadPreferences.audioOffloadMode
                     == androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED) return;
             if (PlaybackStart.isDirectOwnedBy(player) || PlaybackStart.isDirectCodecScoped()) return;
             player.stop();
-            Log.i("SpotishitCrossfade", "skipped outgoing player stopped before the standby starts");
+            Log.i("SpotishitCrossfade", "outgoing player stopped before the standby starts");
         } catch (Throwable error) { Log.i("SpotishitCrossfade", "outgoing stop " + error.getClass().getSimpleName()); }
     }
 

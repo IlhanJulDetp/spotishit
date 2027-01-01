@@ -483,8 +483,10 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
 
     /** Takes over the state of the app's own player and goes on when a song ends in it. */
     private fun followNativePlayer() {
-        SongPlayer.setOnNativePlayingChanged { playing ->
+        SongPlayer.setOnNativePlayingChanged { told ->
             serviceScope.launch {
+                // At the end of a song the next one can already play by the time this runs.
+                val playing = told || SongPlayer.isPlaying()
                 if (!SpotifyWebPlayer.ownsPlayback) {
                     currentSongState.updatePlayingState(playing)
                     currentSongState.updatePreparingState(!playing && SongPlayer.isBufferingOrLoading())

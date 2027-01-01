@@ -223,13 +223,15 @@ object LockScreenPage {
             note.textAlignment = View.TEXT_ALIGNMENT_CENTER
             note.setPadding(0, SettingsRows.dp(context, 12f), 0, SettingsRows.dp(context, 4f))
             pictureCard.addView(note, LinearLayout.LayoutParams(-1, -2))
-            SettingsKit.action(pictureCard, null, "Choose a picture", SettingsKit.ACCENT) {
-                LockGlowActivity.start(context, LockGlowActivity.ACTION_PICK)
-            }
-            if (!active) {
-                SettingsKit.action(pictureCard, null, "Use my current wallpaper", SettingsKit.ACCENT) {
-                    LockGlowActivity.start(context, LockGlowActivity.ACTION_CAPTURE)
+            val own = LockGlow.ownPicture(context)
+            // While Spotishit is the wallpaper, the one before it cannot be read, only kept.
+            if (!active || (picture != null && !own)) {
+                SettingsKit.choice(pictureCard, null, "Use my current wallpaper", null, picture != null && !own, true) {
+                    if (!active) LockGlowActivity.start(context, LockGlowActivity.ACTION_CAPTURE)
                 }
+            }
+            SettingsKit.choice(pictureCard, null, "Choose a picture", null, picture != null && own, true) {
+                LockGlowActivity.start(context, LockGlowActivity.ACTION_PICK)
             }
             PlaybackSettingsUi.add(context, content, pictureCard)
         }

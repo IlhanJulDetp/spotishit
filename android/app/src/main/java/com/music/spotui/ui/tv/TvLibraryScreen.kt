@@ -59,6 +59,7 @@ import com.music.spotui.data.api.Response
 import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.stream.Lang
 import com.music.spotui.tvsync.PhoneDownloadCatalog
 import com.music.spotui.tvsync.RemoteDownloadEntry
@@ -149,11 +150,12 @@ fun TvLibraryScreen(
     val onPhoneSelected = selectedFilter == ON_PHONE
 
     val likedCount = (likedResp as? Response.Success)?.data?.size
-    val entries = (entriesResp as? Response.Success)?.data.orEmpty().tvCollections()
+    val played = LibraryRecents.times(LocalContext.current)
+    val entries = (entriesResp as? Response.Success)?.data.orEmpty().tvCollections().sortedByDescending { played[it.spotifyId] ?: 0L }
 
     val smart = rememberSmartPlaylists()
 
-    val gridItems = remember(entries, smart, artists, likedCount, selectedFilter) {
+    val gridItems = remember(entries, smart, artists, likedCount, selectedFilter, played) {
         val list = mutableListOf<TvLibraryCardItem>()
         if (selectedFilter == "All" || selectedFilter == "Playlists") {
             list += TvLibraryCardItem(
@@ -185,7 +187,7 @@ fun TvLibraryScreen(
             )
         }
         if (selectedFilter == "All" || selectedFilter == "Artists") {
-            for (artist in artists) {
+            for (artist in artists.sortedByDescending { played[it.id] ?: 0L }) {
                 list += TvLibraryCardItem(
                     key = "artist:${artist.id.ifBlank { artist.name }}",
                     title = artist.name,

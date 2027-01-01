@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.play.PrivateSession
 import com.music.spotui.playcount.SpotifyCatchup
@@ -69,6 +70,8 @@ import com.music.spotui.tvsync.TvCast
 import com.music.spotui.tvsync.TvMode
 import com.music.spotui.tvsync.TvSyncStore
 import com.music.spotui.tvsync.isComputer
+import com.music.spotui.ui.SpotifyAgain
+import com.music.spotui.ui.accounts.AccountSwitch
 import java.util.Locale
 
 /** The colours of the Spotify Catchup card, shared with its page. */
@@ -254,10 +257,11 @@ private val GROUP_GAP = 14.dp
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 private fun ProfileRow(account: AccountModel, onAccount: () -> Unit) {
+    val signedOut by SpotifyTokenProvider.sessionRefused.collectAsState()
     val initial = account.name.trim().firstOrNull()?.toString()?.uppercase(Locale.ROOT) ?: "•"
     val name = account.name.ifBlank { "Your account" }
     var nameSize by remember(name) { mutableStateOf(19f) }
-    SettingsPressRow(onAccount) {
+    SettingsPressRow(onAccount, onHold = AccountSwitch::show, holdLabel = "Switch account") {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -295,8 +299,8 @@ private fun ProfileRow(account: AccountModel, onAccount: () -> Unit) {
                 },
             )
             Text(
-                text = account.plan.ifBlank { Lang.t("Manage account") },
-                color = SettingsLook.Muted,
+                text = if (signedOut) Lang.t(SpotifyAgain.SIGNED_OUT) else account.plan.ifBlank { Lang.t("Manage account") },
+                color = if (signedOut) AttentionDotColor else SettingsLook.Muted,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -317,6 +321,7 @@ private fun CatchupCard(onClick: () -> Unit) {
     val running = state.running
     val value = when {
         !state.enabled -> "Off"
+        state.status == SpotifyAgain.SIGNED_OUT -> "Log in"
         running != null -> "${running.number} of ${running.total}"
         state.pending.isNotEmpty() -> state.pending.size.toString() + " to send"
         else -> ""

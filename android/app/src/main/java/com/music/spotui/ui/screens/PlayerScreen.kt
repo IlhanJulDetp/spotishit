@@ -476,8 +476,18 @@ private fun SongTitle(
         sourceShown = sourceShown,
         quality = progress.quality,
         playing = player.currentSongPlayingState.value,
-        // An episode's title opens its page and the line under it the show's.
-        onTitleClick = song.episodeId?.let { { song.track?.let { EpisodePages.open(navController, it) } } },
+        // An episode's title opens its page and the line under it the show's; a song's opens its album.
+        onTitleClick = if (song.episodeId != null) {
+            { song.track?.let { EpisodePages.open(navController, it) } }
+        } else if (song.chapter) {
+            null
+        } else {
+            {
+                val album = SongPages.album(song.track?.url, song.track?.album.orEmpty(), song.singer, song.trackId)
+                if (album != null) navController.navigate(album)
+                else if (LikeBus.usable(song.trackId)) player.goToAlbum(song.trackId) { route -> navController.navigate(route) }
+            }
+        },
         onArtistClick = {
             // A chapter's author line opens the book page; a song's opens the artist.
             if (SongPages.isPhoneFile(song.track?.url)) {

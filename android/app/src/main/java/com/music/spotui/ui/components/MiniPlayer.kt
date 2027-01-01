@@ -681,7 +681,7 @@ private fun MiniSaveButton(player: PlayerViewModel, songId: Int) {
     if (track != null && EpisodeNow.episodeId(track.url) != null) {
         EpisodeSaveButton(track, size = 22.dp, touch = 32.dp, off = ZiroTextPrimary)
     } else if (SaveSheet.canSave(track?.url)) SaveButton(
-        saved = isLiked,
+        saved = com.music.spotui.playlistedit.rememberAdded(track?.spotifyTrackId.orEmpty(), isLiked),
         item = songId,
         size = 22.dp,
         touch = 32.dp,

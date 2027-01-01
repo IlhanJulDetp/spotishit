@@ -37,6 +37,7 @@ import com.music.spotui.di.PhoneList
 import com.music.spotui.di.SpotifyPlaybackContext
 import com.music.spotui.hide.ChoiceStore
 import com.music.spotui.hide.HiddenSongs
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.library.Offered
 import com.music.spotui.podcast.Podcasts
 import com.music.spotui.smart.SmartPlaylists
@@ -46,6 +47,8 @@ import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.navigation.smartRoute
 import com.music.spotui.ui.repository.AppRepository
 import com.music.spotui.ui.screens.DownloadedList
+import com.music.spotui.ui.screens.LibraryUiItem
+import com.music.spotui.ui.screens.canTogglePin
 import com.music.spotui.ui.smart.withSmart
 import com.music.spotui.update.NetworkNotice
 import kotlinx.coroutines.Dispatchers
@@ -225,7 +228,10 @@ class CarTree(
         val feed = async { lastSuccess(repository.provideHomeFeed(), LOAD_TIMEOUT_MS) }
         val out = ArrayList<MediaItem>()
         // The Cached shortcut has no folder in the car; it is a phone list of cached songs.
-        entries.await().filter { it.spotifyId != HomeCache.CACHED_ID }.take(HOME_RECENTS).forEach { out += entryFolder(it, Lang.t("Recents")) }
+        // The entries that the app adds itself stay in front.
+        val played = LibraryRecents.times(context)
+        val recents = entries.await().sortedByDescending { if (canTogglePin(LibraryUiItem.Entry(it))) Long.MAX_VALUE else played[it.spotifyId] ?: 0L }
+        recents.filter { it.spotifyId != HomeCache.CACHED_ID }.take(HOME_RECENTS).forEach { out += entryFolder(it, Lang.t("Recents")) }
         feed.await()?.sections.orEmpty()
             .filter { section -> section.title.isNotBlank() && section.items.any { homeFolder(it, null) != null } }
             .take(HOME_SHELVES)

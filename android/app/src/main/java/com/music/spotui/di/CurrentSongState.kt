@@ -34,6 +34,7 @@ import com.music.spotui.dj.DjHook
 import com.music.spotui.hide.HiddenSongs
 import com.music.spotui.library.AiArtists
 import com.music.spotui.library.FirstArtists
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.play.KeptReasons
 import com.music.spotui.play.LocalShuffle
 import com.music.spotui.play.OfferedQueue
@@ -1088,6 +1089,7 @@ class CurrentSongState @Inject constructor() {
         // The TV player reads its lyrics from this cache, so they are ready when it is opened. The
         // phone's lyrics page loads its own.
         if (tvInterface) LyricsApi.prefetch(title, singer, songAlbum)
+        if (!isRecommended(songId)) LibraryRecents.played(MyApplication.instance, startedFrom, phoneList)
         addListeningHistory(
             MyApplication.instance,
             HistoryEntry(

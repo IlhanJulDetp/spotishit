@@ -56,6 +56,7 @@ import com.music.spotui.data.preferences.setLibrarySortOrder
 import com.music.spotui.data.api.Response
 import com.music.spotui.di.PhoneList
 import com.music.spotui.library.LibraryFolders
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.create.CreateFlow
 import com.music.spotui.ui.navigation.folderRoute
@@ -121,8 +122,9 @@ fun LibraryFolderScreen(navController: NavController, folderId: String) {
     var sortOpen by rememberSaveable { mutableStateOf(false) }
     val loaded = saved.any { it.isPlaylist && !canTogglePin(LibraryUiItem.Entry(it)) }
     val fresh = LibraryFolders.fresh
-    val items = remember(entries, tree, folderId, sortOrder, loaded, fresh) {
-        buildFolderUiItems(entries, tree, folderId, sortOrder, loaded, fresh)
+    val played = LibraryRecents.times(context)
+    val items = remember(entries, tree, folderId, sortOrder, loaded, fresh, played) {
+        buildFolderUiItems(entries, tree, folderId, sortOrder, loaded, fresh, played)
     }
 
     val scope = rememberCoroutineScope()

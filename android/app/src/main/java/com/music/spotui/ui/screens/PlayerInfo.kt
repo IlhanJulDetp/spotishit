@@ -245,7 +245,7 @@ fun PlayerInfo(
         if (episodeId != null) {
             if (saveSong != null) com.music.spotui.ui.components.EpisodeSaveButton(saveSong, size = 26.dp, touch = 40.dp, on = accentOnDark(AppPalette), modifier = Modifier.customizePart(Part.LIKE))
         } else if (savable) com.music.spotui.ui.components.SaveButton(
-            saved = isLiked.value,
+            saved = com.music.spotui.playlistedit.rememberAdded(spotifyTrackId, isLiked.value),
             item = songId,
             size = 26.dp,
             touch = 40.dp,

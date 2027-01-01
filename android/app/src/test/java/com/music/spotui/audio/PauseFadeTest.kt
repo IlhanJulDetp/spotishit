@@ -446,6 +446,26 @@ class PauseFadeTest {
         assertNothingRuns()
     }
 
+    /** Without a pause between two songs the next one is heard before the end of the last one is told. */
+    @Test
+    fun theLateEndOfTheLastSongDoesNotShowTheNextOneAsPaused() {
+        val service = PlaybackService().apply { currentSongState = state }
+        PlaybackService::class.java.getDeclaredMethod("followNativePlayer").apply { isAccessible = true }.invoke(service)
+        try {
+            SongPlayer.nativePlayingChanged!!(false)
+            main.idle()
+            assertTrue(state.playingState.value)
+
+            wanted = false
+            SongPlayer.nativePlayingChanged!!(false)
+            main.idle()
+            assertFalse(state.playingState.value)
+        } finally {
+            SongPlayer.setOnNativePlayingChanged(null)
+            SongPlayer.setOnNativePlaybackEnded(null)
+        }
+    }
+
     @Test
     fun aPauseFadeOnlyTellsNativePlayingChangedOnce() {
         val reported = mutableListOf<Boolean>()

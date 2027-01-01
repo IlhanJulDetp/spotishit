@@ -85,6 +85,7 @@ internal object SongPlaylists {
     fun changed(playlistId: String, trackIds: Collection<String>, present: Boolean) {
         val change = Change(HomeCache.generation(), now(), present)
         for (id in trackIds) if (id.isNotBlank()) changes[id to playlistId] = change
+        Added.changed(trackIds, present)
     }
 
     /** Keeps an answer of the playlist service, and returns it with the changes made in the app. */

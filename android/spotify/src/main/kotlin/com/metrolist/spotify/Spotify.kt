@@ -252,6 +252,9 @@ object Spotify {
      */
     suspend fun inLibrary(uris: List<String>): Result<List<Boolean>> = answer { LibraryCatalog.contains(uris) }
 
+    /** Whether each of the tracks [uris] is in Liked Songs or in a playlist of the listener, in the order they were given. */
+    suspend fun added(uris: List<String>): Result<List<Boolean>> = answer { LibraryCatalog.added(uris) }
+
     // Playlists
 
     /**

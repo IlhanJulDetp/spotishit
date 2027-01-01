@@ -281,9 +281,10 @@ object PluginRoutes {
         // At Data saver a source without small versions is asked after the ones that have them.
         val large = if (tier != PluginContract.Quality.DATA_SAVER) emptySet() else
             candidates.filterNot(host.registry::servesSmallVersions).mapTo(HashSet()) { it.id }
-        val rank = host.orderingStore.getPreferredOrder(ProviderCapability.STREAM, tier).orEmpty()
-            .filterNot { it in unasked }
-            .withIndex().associate { it.value to it.index }
+        // The saved order alone can name Direct before a lossless source that a tap asks first.
+        val playOrder = host.registry.getOrderedProviders(ProviderCapability.STREAM, tier, includeCoolingDown = true).map { it.id }
+        val rank = (playOrder + host.orderingStore.getPreferredOrder(ProviderCapability.STREAM, tier).orEmpty().filterNot { it in unasked })
+            .distinct().withIndex().associate { it.value to it.index }
         return rows.values.sortedWith(
             compareBy<SourceRow> { if (it.providerId in large) 1 else 0 }
                 .thenBy { rank[it.providerId] ?: Int.MAX_VALUE }

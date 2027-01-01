@@ -197,8 +197,12 @@ fun getIndexedDownloadEntries(context: Context): List<Pair<SongsModel, String>> 
 fun indexedDownload(context: Context, id: String): Pair<SongsModel, String>? =
     index(context).get(id)?.let { toSongModel(it) to it.path }
 
-/** Every downloadable track with the file that holds it, including recognized legacy/external files. */
-fun getDownloadedEntries(context: Context): List<Pair<SongsModel, String>> {
+/**
+ * Every downloadable track with the file that holds it, including recognized legacy/external files.
+ * Without [recognized] only those of the download list, which needs no scan of the folders.
+ */
+@JvmOverloads
+fun getDownloadedEntries(context: Context, recognized: Boolean = true): List<Pair<SongsModel, String>> {
     val indexed = getIndexedDownloadEntries(context)
     val seenPaths = HashSet<String>(indexed.size * 2 + 16)
     val merged = ArrayList<Pair<SongsModel, String>>(indexed.size + 16)
@@ -216,8 +220,8 @@ fun getDownloadedEntries(context: Context): List<Pair<SongsModel, String>> {
         if (!seenPaths.add(canonical)) continue
         merged.add(pair)
     }
-    val recognized = com.music.spotui.stream.DownloadRecognition.allRecognized(context)
-    for (candidate in recognized) {
+    if (!recognized) return merged
+    for (candidate in com.music.spotui.stream.DownloadRecognition.allRecognized(context)) {
         val canonical = if (DownloadFolder.isDocument(candidate.path)) candidate.path
         else runCatching { File(candidate.path).canonicalPath }.getOrDefault(candidate.path)
         if (!seenPaths.add(canonical)) continue

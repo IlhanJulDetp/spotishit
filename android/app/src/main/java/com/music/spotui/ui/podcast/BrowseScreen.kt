@@ -116,8 +116,9 @@ internal fun BrowseScreen(navController: NavController, uri: String, name: Strin
         },
     ) {
         item(key = PAGE_HEAD) { if (picture.isEmpty()) PageTitle(title, Modifier.padding(top = 26.dp, bottom = 14.dp)) else PictureHead(title, picture) }
-        if (page == null) {
-            item(key = "none") { NothingToShow(!model.failed, model.failed, "Couldn't load the list.", "No podcasts to show right now", model::load) }
+        // Without an account the page "Made For You" has nothing in it.
+        if (model.parts.isEmpty()) {
+            item(key = "none") { NothingToShow(page == null && !model.failed, model.failed, "Couldn't load the list.", "Nothing here yet", model::load) }
         }
         for (part in model.parts) when (part) {
             is BrowsePart.Videos -> item(key = part.key, contentType = "videos") { Videos(part, list, navController, menu) }

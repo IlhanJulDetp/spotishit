@@ -99,6 +99,7 @@ import com.bumptech.glide.integration.compose.placeholder
 import com.music.spotui.R
 import com.music.spotui.data.api.ProfileCache
 import com.music.spotui.data.api.Response
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.data.entity.ArtistsModel
@@ -123,6 +124,8 @@ import com.music.spotui.stream.HomeLayout
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.ThemeStore
+import com.music.spotui.ui.SpotifyAgain
+import com.music.spotui.ui.accounts.AccountSwitch
 import com.music.spotui.ui.components.Loader
 import com.music.spotui.ui.components.themedBackground
 import com.music.spotui.ui.navigation.Routes
@@ -375,6 +378,9 @@ fun HomeScreen(
         // The feed draws its own pinned header under the status bar; the other
         // states keep the plain status bar inset.
         val feedReady = feed != null && feed.sections.isNotEmpty()
+        // Without a feed the page itself says it (CatalogUnavailable).
+        val signedOut by SpotifyTokenProvider.sessionRefused.collectAsState()
+        LaunchedEffect(signedOut, feedReady) { if (signedOut && feedReady) SpotifyAgain.tell() }
         Box(modifier = if (feedReady) Modifier.fillMaxSize() else Modifier.fillMaxSize().statusBarsPadding()) {
             when {
                 // Preferred: the real personalized Spotify home feed.
@@ -1339,9 +1345,11 @@ private fun HomeProfileButton(onOpenControlPanel: () -> Unit, modifier: Modifier
             .size(34.dp)
             .clip(CircleShape)
             .themedBackground(Color(0xFFE8622C))
-            .clickable(
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
+                onLongClickLabel = Lang.t("Switch account"),
+                onLongClick = AccountSwitch::show,
             ) { onOpenControlPanel() },
     ) {
         // The initial is drawn under the picture, so it shows while the picture loads and when it

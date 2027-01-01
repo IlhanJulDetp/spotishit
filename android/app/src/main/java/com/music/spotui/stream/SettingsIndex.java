@@ -113,7 +113,6 @@ public final class SettingsIndex {
         b.page("Extensions", EXTENSIONS, "plugins add-ons addons sources install store");
         b.page("Listening history", HISTORY, "recently played recent songs plays stats statistics top");
         b.page("Spotishit TV", TV, "television cast casting android tv pair big screen");
-        b.page("Computer", COMPUTER, "desktop pc laptop mac windows linux spicetify spotishit desktop link pair tailscale sync");
 
         // Appearance.
         // Designs, colours, fonts, bars, effects, Your Library and Now Playing are all edited in Customize.

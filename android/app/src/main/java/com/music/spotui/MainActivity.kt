@@ -24,7 +24,6 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import com.music.spotui.ui.components.PartialComposeView
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -35,16 +34,15 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.music.spotui.data.api.SpotifySession
-import com.music.spotui.ui.AppWindow
 import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.SessionStartup
 import com.music.spotui.di.SpotifyWebPlayer
 import com.music.spotui.local.LocalLibraryStore
-import com.music.spotui.stream.DownloadRecognition
-import com.music.spotui.modes.AppModes
 import com.music.spotui.lyrics.ForegroundTrim
 import com.music.spotui.lyrics.SpicyPerformance
+import com.music.spotui.modes.AppModes
 import com.music.spotui.play.SearchBoost
+import com.music.spotui.stream.DownloadRecognition
 import com.music.spotui.stream.GithubNudge
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LanguagePicker
@@ -53,6 +51,9 @@ import com.music.spotui.stream.ProtectedWarmup
 import com.music.spotui.stream.SoundFx
 import com.music.spotui.stream.ThemeStore
 import com.music.spotui.stream.WhatsNew
+import com.music.spotui.ui.AppWindow
+import com.music.spotui.ui.SpotifyAgain
+import com.music.spotui.ui.components.PartialComposeView
 import com.music.spotui.ui.notification.PlaybackService
 import com.music.spotui.ui.theme.SpotuiTheme
 import com.music.spotui.ui.widget.WidgetLinks
@@ -187,6 +188,7 @@ class MainActivity : ComponentActivity() {
         externalExtensionIntent.value = launchIntent?.takeIf { isExternalExtensionIntent(it) }
         pairUri.value = extractPairUri(launchIntent)
         openCatchupIfAsked(launchIntent)
+        logInIfAsked(launchIntent)
         openRoomIfAsked(launchIntent)
         restoreSession()
         if (!tvModeActive && welcomeDone) com.music.spotui.device.PlayOnOpen.opened(this, launchIntent)
@@ -246,6 +248,7 @@ class MainActivity : ComponentActivity() {
         }
         extractPairUri(intent)?.let { pairUri.value = it }
         openCatchupIfAsked(intent)
+        logInIfAsked(intent)
         openRoomIfAsked(intent)
         if (!tvModeActive) com.music.spotui.device.PlayOnOpen.opened(this, intent)
     }
@@ -270,6 +273,14 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(com.music.spotui.playcount.CatchupService.EXTRA_OPEN_CATCHUP)
         // The navigation shell may still be starting; the page opens once it can.
         window.decorView.postDelayed({ com.music.spotui.playcount.SpotifyCatchup.open() }, 600L)
+    }
+
+    /** The notification that Spotify ended the login opens the app at the sign-in. */
+    private fun logInIfAsked(intent: Intent?) {
+        if (intent?.getBooleanExtra(SpotifyAgain.EXTRA_LOG_IN, false) != true) return
+        intent.removeExtra(SpotifyAgain.EXTRA_LOG_IN)
+        SpotifyAgain.told = true
+        window.decorView.postDelayed({ SpotifyAgain.logIn() }, 600L)
     }
 
     /**

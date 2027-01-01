@@ -39,6 +39,15 @@ public final class LyricsProvidersTest {
     }
 
     @Test
+    public void aTagWithTheFirstNameOnlyIsTheSameArtist() {
+        assertTrue(LyricsProviders.sameArtist("Noam Kaniel", "Noam"));
+        assertTrue(LyricsProviders.sameArtist("Debra Reynolds, Noam Kaniel", "Noam"));
+        assertTrue(LyricsProviders.sameArtist("Noam", "Noam Kaniel, Franck Keller"));
+        for (String other : new String[] {"Noami", "The Noam", "Kaniel"}) assertEquals(other, false, LyricsProviders.sameArtist(other, "Noam"));
+        assertEquals(false, LyricsProviders.sameArtist("The Beatles", "The"));
+    }
+
+    @Test
     public void lrcRedPreservesLineAndWordTimingAndCredits() throws Exception {
         LyricsProviders.Http previous = LyricsProviders.http;
         try {

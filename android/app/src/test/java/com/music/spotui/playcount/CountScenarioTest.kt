@@ -77,6 +77,18 @@ class CountScenarioTest {
     @Test
     fun aLongerRecordingThatRepeatsStandsThereOncePerListen() = assertRepeats(2_000L..7_000L)
 
+    /** The phone does not know yet that its connection is gone, so each load of the page fails at once. */
+    @Test
+    fun aPageThatDoesNotLoadIsNotLoadedAgainAtOnce() = Script(11L).run {
+        spotify.setOnline(false)
+        play(songs(2))
+        pass(25.0)
+        check("${spotify.loads} loads in 25 seconds", spotify.loads in 1..3)
+        spotify.setOnline(true)
+        pass(20.0)
+        check("the page loads once it can", spotify.page.ready)
+    }
+
     @Test
     fun aSongThatFollowsItselfInTheQueueIsTwoListens() = history(plays = 3) {
         val (one, two) = songs(2)

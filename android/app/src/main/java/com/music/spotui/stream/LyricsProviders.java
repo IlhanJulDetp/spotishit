@@ -551,10 +551,20 @@ public final class LyricsProviders {
     static boolean sameArtist(String theirs, String ours) {
         String candidate = normalize(theirs);
         if (!candidate.isEmpty() && candidate.equals(normalize(ours))) return true;
+        String first = normalize(primaryArtist(ours));
         for (String part : theirs.split(",\\s*|\\s+&\\s+|\\s+feat\\.?\\s+")) {
-            if (!part.trim().isEmpty() && normalize(part).equals(normalize(primaryArtist(ours)))) return true;
+            String name = normalize(part);
+            if (!name.isEmpty() && (name.equals(first) || shortName(name, first) || shortName(first, name))) return true;
         }
         return false;
+    }
+
+    /**
+     * Whether {@code name} is {@code full} without its last words, as in "Noam" for "Noam Kaniel":
+     * files on the phone often have such a tag. Title, version and length are compared too.
+     */
+    private static boolean shortName(String name, String full) {
+        return name.length() > 2 && !name.equals("the") && full.startsWith(name + " ");
     }
 
     private static String primaryArtist(String artist) {

@@ -110,6 +110,23 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
     /** Whether the listener paused Catchup. */
     val paused: Boolean get() = host.elapsed() < pausedUntil
 
+    /** The step of a catch-up, see [SpotifyCatchup.Snapshot.step]. */
+    val step: Int
+        get() = when (phase) {
+            Phase.IDLE -> 0
+            Phase.CHECKING -> 1
+            Phase.PREPARING -> 2
+            Phase.STARTING, Phase.BETWEEN -> 3
+            Phase.PLAYING -> 4
+        }
+
+    /** When Catchup begins again by itself after a pause or a failed try (wall time), or 0. */
+    val nextTryAt: Long
+        get() {
+            val left = maxOf(pausedUntil, backoffUntil) - host.elapsed()
+            return if (phase == Phase.IDLE && left > 0L) host.clock() + left else 0L
+        }
+
     private val evaluateRunnable = Runnable { evaluateNow() }
 
     /** Settles what the process before this one left. Does its work once. */
@@ -186,7 +203,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         }
         val now = host.elapsed()
         val manual = now < manualUntil
-        val reason = if (now < pausedUntil && !manual) "Paused"
+        val reason = if (now < pausedUntil && !manual) CatchupRules.PAUSED
         else CatchupRules.blocker(conditions(manual, otherPlaying && now - otherCheckedAt < OTHER_CHECK_MS))
         if (reason != null) {
             sameLooks = if (reason == waitReason) sameLooks + 1 else 1
@@ -215,7 +232,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         if (now - otherCheckedAt >= OTHER_CHECK_MS) {
             // Whether another device plays costs a request, so it is asked once a minute at most.
             phase = Phase.CHECKING
-            status = "Getting ready"
+            status = CatchupRules.GETTING_READY
             host.publish()
             host.otherDevicePlaying { playing ->
                 otherCheckedAt = host.elapsed()
@@ -240,7 +257,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
 
     private fun startSession(count: Int) {
         if (!page.lendPage()) {
-            status = "Waiting while you listen"
+            status = CatchupRules.WHILE_LISTENING
             host.publish()
             scheduleEvaluate(RECHECK_MS)
             return
@@ -698,7 +715,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
      */
     private fun yieldForLocal(trackId: String?) {
         host.log("Spotishit plays: catch-up waits")
-        stopReplay("Waiting while you listen", 0L, pausePage = trackId == null || replay?.trackId != trackId)
+        stopReplay(CatchupRules.WHILE_LISTENING, 0L, pausePage = trackId == null || replay?.trackId != trackId)
     }
 
     /** A message from Spotify to the page while Catchup holds it. */
@@ -745,8 +762,8 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
     fun pause() {
         pausedUntil = host.elapsed() + USER_PAUSE_MS
         manualUntil = 0L
-        if (phase != Phase.IDLE) stopReplay("Paused", 0L, pausePage = true)
-        status = "Paused"
+        if (phase != Phase.IDLE) stopReplay(CatchupRules.PAUSED, 0L, pausePage = true)
+        status = CatchupRules.PAUSED
         host.publish()
     }
 
@@ -760,7 +777,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
 
     /** Catchup was turned off: the play being sent stops. */
     fun switchOff() {
-        if (phase != Phase.IDLE) stopReplay("Spotify Catchup is off", 0L, pausePage = true)
+        if (phase != Phase.IDLE) stopReplay(CatchupRules.OFF, 0L, pausePage = true)
     }
 
     // ---- helpers ----------------------------------------------------------------------------
@@ -776,7 +793,9 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
         return host.conditions(
             manual = manual,
             otherDevicePlaying = otherDevice,
-            listening = localPlaying || (lastLocalPlayingAt > 0L && now - lastLocalPlayingAt < IDLE_WAIT_MS) ||
+            listening = localPlaying ||
+                // "Catch up now" after the last song does not wait for the music to be off longer.
+                (lastLocalPlayingAt > manualUntil - MANUAL_MS && lastLocalPlayingAt > 0L && now - lastLocalPlayingAt < IDLE_WAIT_MS) ||
                 page.holdsPlayingSong(),
             backedOff = now < backoffUntil,
             oldestAt = mine().firstOrNull()?.startedAt ?: 0L,

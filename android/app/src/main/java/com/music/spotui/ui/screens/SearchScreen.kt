@@ -357,7 +357,7 @@ fun SumUpSearchScreen(
                         onRadio = { navController.navigate(com.music.spotui.ui.navigation.Routes.Radio.route) },
                         onPreviews = { navController.navigate(com.music.spotui.ui.navigation.Routes.Previews.route) },
                     ) { genre, title ->
-                        navController.navigate(if (title == PODCASTS_TILE) browseRoute(BrowsePages.PODCASTS, Lang.t(title)) else categoryRoute(genre, title))
+                        navController.navigate(BrowsePages.OF_QUERY[genre]?.let { browseRoute(it, Lang.t(title)) } ?: categoryRoute(genre, title))
                     }
                 }
             }
@@ -867,7 +867,7 @@ fun SearchSongRow(
 
         val saveView = LocalView.current
         SaveButton(
-            saved = isLiked,
+            saved = com.music.spotui.playlistedit.rememberAdded(song.spotifyTrackId, isLiked),
             item = song.id,
             size = 20.dp,
             touch = 36.dp,
@@ -961,13 +961,10 @@ fun SearchAlbumRow(album: com.music.spotui.data.entity.AlbumsModel, onClick: () 
     )
 }
 
-/** The name of the tile that opens the catalog's own page of podcasts. */
-private const val PODCASTS_TILE = "Podcasts"
-
 /** Spotify's "Browse all" categories: name + tile colour + the search query it runs. */
 internal val browseCategories: List<Triple<String, Color, String>> = listOf(
     Triple("Music", Color(0xFFDC148C), "Top hits"),
-    Triple(PODCASTS_TILE, Color(0xFF006450), "Podcast"),
+    Triple("Podcasts", Color(0xFF006450), "Podcast"),
     Triple("Made For You", Color(0xFF8768A8), "Discover weekly"),
     Triple("New Releases", Color(0xFFE8115B), "New releases"),
     Triple("Pop", Color(0xFF8D67AB), "Pop"),

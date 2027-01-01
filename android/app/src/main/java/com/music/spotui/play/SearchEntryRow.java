@@ -211,7 +211,7 @@ final class SearchEntryRow extends SearchRowAdapter.RowView {
             mainButton.setImageDrawable(savedMark);
         }
         if (row.saveButton) {
-            boolean saved = page.actions().isLiked(row.songId);
+            boolean saved = page.actions().isAdded(row);
             savedMark.show(row.songId, saved);
             Lang.describe(mainButton, saved ? "Saved" : "Add to Liked Songs");
         }

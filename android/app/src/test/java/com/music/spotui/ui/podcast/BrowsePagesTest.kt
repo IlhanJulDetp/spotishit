@@ -17,7 +17,10 @@ import com.metrolist.spotify.models.SpotifyBrowsePage
 import com.metrolist.spotify.models.SpotifyBrowseSection
 import com.metrolist.spotify.models.SpotifyEpisodeDetails
 import com.metrolist.spotify.models.SpotifyHomeFeedItem
+import com.metrolist.spotify.models.SpotifyHomeFeedSection
+import com.music.spotui.data.api.BrowseTileImages
 import com.music.spotui.ui.screens.FacetItem
+import com.music.spotui.ui.screens.browseCategories
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,6 +53,23 @@ class BrowsePagesTest {
         assertEquals("wide", cards.first().wide)
         assertTrue(cards.first().video)
         assertFalse(cards.last().video)
+    }
+
+    @Test
+    fun everyPageBelongsToATileOfSearch() {
+        assertEquals(emptySet<String>(), BrowsePages.OF_QUERY.keys - browseCategories.map { it.third }.toSet())
+        assertEquals(emptySet<String>(), BrowsePages.OF_QUERY.keys - BrowseTileImages.queries.toSet())
+    }
+
+    @Test
+    fun onlyPersonalPlaylistsOfHomeAreTaken() {
+        fun playlist(id: String) = SpotifyHomeFeedItem.Playlist("spotify:playlist:$id", id, id, null, null, 0, null, null, null)
+        val (mix, other) = listOf("37i9dQZF1E4mix", "0someoneElse").map(::playlist)
+        val home = listOf(
+            SpotifyHomeFeedSection("s1", "Your top mixes", "", 2, listOf(mix, other)),
+            SpotifyHomeFeedSection("s2", "Popular", "", 1, listOf(other)),
+        )
+        assertEquals(listOf("Your top mixes" to listOf(mix)), BrowsePages.personal(home).map { it.title to it.items })
     }
 
     @Test

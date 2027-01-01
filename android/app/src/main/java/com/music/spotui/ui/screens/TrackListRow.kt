@@ -84,7 +84,7 @@ internal fun PreloadTrackRowArtwork(listState: LazyListState, songs: List<SongsM
 /**
  * The track row shared by the Liked Songs and Playlist pages. It shows the cover, the
  * playing-aware title and the artist line, and the dots menu. Tapping the row calls [onPlay], long-press and the dots call [onMenu], and the
- * swipe to the right calls [onQueue]. [showSavedIn] adds the heart control the
+ * swipe to the right calls [onQueue]. [showSavedIn] adds the save mark the
  * Playlist page shows before the dots; the Liked Songs page does not show it.
  *
  * [detail], when given, is a third line under the artists, such as a download's source and quality.

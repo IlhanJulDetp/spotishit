@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.music.spotui.data.api.Response
 import com.music.spotui.data.api.SpotifySession
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
@@ -40,6 +41,7 @@ import com.music.spotui.tvsync.PhoneDownloadCatalog
 import com.music.spotui.tvsync.TvPairingServer
 import com.music.spotui.tvsync.TvRemote
 import com.music.spotui.tvsync.TvSyncStore
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.ui.components.awaitVisibleOr
 import com.music.spotui.ui.theme.SpotuiTheme
 import com.music.spotui.ui.viewmodel.AlbumViewModel
@@ -52,6 +54,7 @@ import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.viewmodel.PlaylistViewModel
 import com.music.spotui.ui.viewmodel.SearchViewModel
 import com.music.spotui.ui.viewmodel.ShowViewModel
+import com.music.spotui.update.AppNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -212,6 +215,10 @@ fun TvApp() {
     val nowPlayingArtist by playerViewModel.currentSongSinger
     val nowPlayingCover by playerViewModel.currentSongCoverUri
     val isPlaying by playerViewModel.currentSongPlayingState
+
+    // Nothing of the account loads until somebody signs in again, in Settings or from the phone.
+    val signedOut by SpotifyTokenProvider.sessionRefused.collectAsState()
+    LaunchedEffect(signedOut) { if (signedOut) AppNotice.warning(SpotifyAgain.SIGNED_OUT) }
 
     // Reading themeRevision here forces clean recomposition after phone theme sync, which may
     // bring another language as well.

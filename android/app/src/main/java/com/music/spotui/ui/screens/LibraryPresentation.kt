@@ -55,7 +55,8 @@ private const val SUBTITLE_SEPARATOR = '•'
  * The folders of [tree] stand in for the playlists they hold ([foldLibrary]) while playlists are
  * shown without an owner restriction or a query. A query looks in every folder and lists the
  * folders whose names match. [freshFolders] are the folders made in this session, and [hidden] the
- * playlists that are being deleted together with their folder.
+ * playlists that are being deleted together with their folder. [played] has the last play of an item by
+ * its id, which [LibrarySortOrder.RECENTS] follows; what was never played keeps the given order below.
  */
 fun buildLibraryUiItems(
     entries: List<LibraryEntry>,
@@ -70,7 +71,9 @@ fun buildLibraryUiItems(
     hidden: Set<String> = emptySet(),
     podcasts: List<LibraryUiItem> = emptyList(),
     downloaded: Set<String> = emptySet(),
+    played: Map<String, Long> = emptyMap(),
 ): List<LibraryUiItem> {
+    val lastPlay = lastPlays(played, tree, freshFolders)
     val trimmedQuery = query.trim()
     if (filter == LibraryFilter.PODCASTS) {
         val saved = entries.filter { SavedEpisodes.isList(it.spotifyId) }.map { LibraryUiItem.Entry(it, Lang.t(SAVED_EPISODES)) }
@@ -82,7 +85,7 @@ fun buildLibraryUiItems(
             .filterIsInstance<LibraryUiItem.Folder>()
             .filter { matches(it, trimmedQuery) }
         val (pinned, rest) = folders.partition(::isPinnedItem)
-        return pinned + sortedRows(rest, sortOrder)
+        return pinned + sortedRows(rest, sortOrder, lastPlay)
     }
 
     val matching: List<LibraryUiItem.Entry> = entries
@@ -129,7 +132,7 @@ fun buildLibraryUiItems(
     val podcastItems = if (filter == LibraryFilter.ALL) podcasts.filter { matches(it, trimmedQuery) } else emptyList()
     val rows = entryItems + podcastItems + artistItems + listOfNotNull(pinnedDj)
     val (pinned, rest) = rows.partition(::isPinnedItem)
-    val sortedRest = sortedRows(rest, sortOrder)
+    val sortedRest = sortedRows(rest, sortOrder, lastPlay)
 
     val positions = LibraryPins.pinned.withIndex().associate { (index, key) -> key to index }
     // The Library grid keys its rows by stableKey, and a repeated key stops the list. A saved
@@ -140,8 +143,19 @@ fun buildLibraryUiItems(
         ).distinctBy { it.stableKey }
 }
 
-private fun sortedRows(rows: List<LibraryUiItem>, sortOrder: LibrarySortOrder): List<LibraryUiItem> = when (sortOrder) {
-    LibrarySortOrder.RECENTS, LibrarySortOrder.UPDATED, LibrarySortOrder.CUSTOM -> rows
+/** When a row was last played, out of [played]: a folder with its latest playlist, and a [fresh] one before everything. */
+private fun lastPlays(played: Map<String, Long>, tree: FolderTree, fresh: Set<String>): (LibraryUiItem) -> Long = { item ->
+    when (item) {
+        is LibraryUiItem.Entry -> played[item.value.spotifyId]
+        is LibraryUiItem.Artist -> played[item.value.id]
+        is LibraryUiItem.Folder -> if (item.value.id in fresh) Long.MAX_VALUE else tree.playlistsIn(item.value.id).maxOfOrNull { played[it] ?: 0L }
+        else -> null
+    } ?: 0L
+}
+
+private fun sortedRows(rows: List<LibraryUiItem>, sortOrder: LibrarySortOrder, lastPlay: (LibraryUiItem) -> Long): List<LibraryUiItem> = when (sortOrder) {
+    LibrarySortOrder.RECENTS -> rows.map { it to lastPlay(it) }.sortedByDescending { it.second }.map { it.first }
+    LibrarySortOrder.UPDATED, LibrarySortOrder.CUSTOM -> rows
     LibrarySortOrder.ALPHABETICAL -> rows.sortedBy { it.title.lowercase(Locale.ROOT) }
     LibrarySortOrder.CREATOR -> rows.sortedWith(
         compareBy<LibraryUiItem> { creatorSortKey(it) }
@@ -195,13 +209,14 @@ internal fun buildFolderUiItems(
     sortOrder: LibrarySortOrder,
     loaded: Boolean,
     freshFolders: Set<String> = emptySet(),
+    played: Map<String, Long> = emptyMap(),
 ): List<LibraryUiItem> {
     val folder = tree.folder(id) ?: return emptyList()
     val rows = foldLibrary(entries.filter { it.isPlaylist }.map { LibraryUiItem.Entry(it) }, tree, id, freshFolders)
         .distinctBy { it.stableKey }
     val known = entries.mapTo(HashSet()) { it.spotifyId }
     val missing = if (loaded) folder.playlists.filter { it !in known }.map { LibraryUiItem.Missing(it) } else emptyList()
-    return sortedRows(rows, sortOrder) + missing
+    return sortedRows(rows, sortOrder, lastPlays(played, tree, freshFolders)) + missing
 }
 
 /**

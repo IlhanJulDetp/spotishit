@@ -57,6 +57,9 @@ object SpotifyHashProvider {
         // The web player's query for which albums, artists, tracks or shows are in the library.
         // Read from the web player's bundle on 2026-12-22.
         "areEntitiesInLibrary" to "134337999233cc6fdd6b1e6dbf94841409f04a946c5c7b744b09ba0dfe5a85ed",
+        // The web player's query for which tracks are in Liked Songs or in a playlist of the
+        // listener. Read from the web player's bundle on 2027-01-01.
+        "isCurated" to "e4ed1f91a2cc5415befedb85acf8671dc1a4bf3ca1a5b945a6386101a22e28a6",
         // The web player's list of the playlists a song can be saved to, which also says which
         // of them hold it. Read from the web player's bundle on 2026-12-21.
         "editablePlaylists" to "d5c4b8096437dcc2ac9528c91dfcd299e35b747cda2f8f75d28f41f49c5092ba",

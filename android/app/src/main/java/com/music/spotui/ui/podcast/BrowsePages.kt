@@ -24,10 +24,12 @@ import com.metrolist.spotify.models.SpotifyBrowseCard
 import com.metrolist.spotify.models.SpotifyBrowsePage
 import com.metrolist.spotify.models.SpotifyBrowseSection
 import com.metrolist.spotify.models.SpotifyHomeFeedItem
+import com.metrolist.spotify.models.SpotifyHomeFeedSection
 import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.ui.screens.FacetItem
 import com.music.spotui.ui.screens.HomeFacets.toFacetItem
 import com.music.spotui.ui.screens.info
+import com.music.spotui.ui.screens.isPersonalPlaylist
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -38,6 +40,33 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The addresses of the catalog's "Browse" that the app leads to by itself. */
 internal object BrowsePages {
     const val PODCASTS = "spotify:page:0JQ5DArNBzkmxXHCqFLx2J"
+    private const val MADE_FOR_YOU = "spotify:page:0JQ5DAt0tbjZptfcdMSKl3"
+
+    /**
+     * The pages that the service itself keeps for tiles of Search, by the query of the tile. A search for
+     * these words lists playlists of other listeners instead.
+     */
+    val OF_QUERY = mapOf(
+        "Podcast" to PODCASTS,
+        "Discover weekly" to MADE_FOR_YOU,
+        "New releases" to "spotify:page:0JQ5DAqbMKFGaKcChsSgUO",
+        "Top charts" to "spotify:page:0JQ5DAudkNjCgYMM0TZXDw",
+    )
+
+    /** Reads the page [uri]. Needs a token for the catalog. */
+    suspend fun read(uri: String): Result<SpotifyBrowsePage> = Spotify.browsePage(uri, entries = 20).map { page ->
+        if (uri == MADE_FOR_YOU && page.sections.isEmpty() && Spotify.accessToken != null) {
+            page.copy(sections = personal(Spotify.home().getOrNull()?.sections.orEmpty()))
+        } else {
+            page
+        }
+    }
+
+    /** The personal playlists among the Home feed's [sections], for an account whose page "Made For You" has none. */
+    internal fun personal(sections: List<SpotifyHomeFeedSection>): List<SpotifyBrowseSection> = sections.mapNotNull { section ->
+        val items = section.items.filter { it is SpotifyHomeFeedItem.Playlist && isPersonalPlaylist(it.id) }
+        if (items.isEmpty()) null else SpotifyBrowseSection(section.sectionUri, section.title.orEmpty(), items, total = items.size, read = items.size)
+    }
 
     /** The page's address on the web. */
     fun link(uri: String): String = "https://open.spotify.com/genre/" + uri.substringAfterLast(':')
@@ -119,7 +148,7 @@ internal interface BrowseSource {
     suspend fun charts(): SpotifyBrowseCard?
 
     class Catalog(private val context: Context) : BrowseSource {
-        override suspend fun page(uri: String) = asked { Spotify.browsePage(uri, entries = 20) }
+        override suspend fun page(uri: String) = asked { BrowsePages.read(uri) }
 
         override suspend fun more(section: String, offset: Int) = asked { Spotify.browseMore(section, offset) }
 

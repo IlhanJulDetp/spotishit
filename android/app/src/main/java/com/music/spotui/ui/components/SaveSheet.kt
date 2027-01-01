@@ -23,6 +23,7 @@ import com.music.spotui.data.api.SpotifySync
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.isSongLiked
 import com.music.spotui.play.LikeBus
+import com.music.spotui.playlistedit.Added
 import com.music.spotui.podcast.YourEpisodes
 import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.ui.screens.AddToPlaylistSheet
@@ -36,7 +37,8 @@ import com.music.spotui.ui.viewmodel.LikedSongsViewModel
  * and opens a low sheet that shows where the song is saved; the listener can add it to playlists
  * there, or ignore the sheet and go on. The plus of a podcast episode does the same with the
  * account's "Your Episodes". The check of a saved song opens the same sheet. "Add to
- * playlist" in a menu opens the sheet at its full height and likes nothing by itself.
+ * playlist" in a menu opens the sheet at its full height and likes nothing by itself. A song that is
+ * only in a playlist has the check as well ([Added]).
  *
  * The sheet is drawn by [SaveSheetHost] in the App shell, so it stays open when the page or menu
  * it was opened from goes away.
@@ -79,7 +81,8 @@ object SaveSheet {
             if (like(context, song, false)) SaveHaptics.removed(view)
             return
         }
-        if (!isSongLiked(context, song.id.toString())) {
+        // A song that is in a playlist shows as added already, so its mark only opens the sheet.
+        if (!isSongLiked(context, song.id.toString()) && !Added.known(song.spotifyTrackId)) {
             // A song that cannot be liked (no catalog id, signed out) is reported by SpotifySync.
             if (!like(context, song, true)) return
             SaveHaptics.saved(view)

@@ -306,6 +306,9 @@ internal object LibraryCatalog {
     suspend fun contains(uris: List<String>): List<Boolean> =
         parseInLibrary(graphqlPost("areEntitiesInLibrary", addresses("uris", uris)), uris.size)
 
+    suspend fun added(uris: List<String>): List<Boolean> =
+        parseAdded(graphqlPost("isCurated", addresses("uris", uris)), uris.size)
+
     private fun addresses(name: String, uris: List<String>): JsonObject =
         buildJsonObject { putJsonArray(name) { uris.forEach { add(it) } } }
 
@@ -314,5 +317,12 @@ internal object LibraryCatalog {
         val lookup = answer.obj("data")?.arr("lookup")
         if (lookup == null || lookup.size != count) throw invalidAnswer("areEntitiesInLibrary")
         return lookup.map { (it as? JsonObject)?.obj("data")?.bool("saved") == true }
+    }
+
+    /** Reads the answer of [added]. A track Spotify gives no state for was not added. */
+    internal fun parseAdded(answer: JsonObject, count: Int): List<Boolean> {
+        val lookup = answer.obj("data")?.arr("lookup")
+        if (lookup == null || lookup.size != count) throw invalidAnswer("isCurated")
+        return lookup.map { (it as? JsonObject)?.obj("data")?.bool("isCurated") == true }
     }
 }

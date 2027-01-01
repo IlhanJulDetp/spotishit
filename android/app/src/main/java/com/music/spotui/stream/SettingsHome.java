@@ -38,6 +38,7 @@ import androidx.lifecycle.SavedStateHandle;
 import androidx.navigation.NavController;
 import com.music.spotui.accounts.SpotifyAccountsActivity;
 import com.music.spotui.desk.DeskLink;
+import com.music.spotui.desk.DeskStore;
 import com.music.spotui.modes.AppModes;
 import com.music.spotui.net.DataMode;
 import com.music.spotui.power.PowerMode;
@@ -679,7 +680,9 @@ public final class SettingsHome {
         String saver = quality.dataSummary(DataMode.saverState(DataMode.mode()));
         row("cell", "Data saver", saver, () -> quality.dataMode(HOME));
         row("controls", "Controls", "", this::controls);
-        row("computer", "Computer", DeskLink.INSTANCE.getActive() ? "Connected" : "", () -> open(SettingsIndex.COMPUTER));
+        // Spotishit Desktop is not released yet, so only a phone that is linked already shows its page.
+        // With the release, the page also returns to SettingsIndex.
+        if (!DeskStore.INSTANCE.all(context).isEmpty()) row("computer", "Computer", DeskLink.INSTANCE.getActive() ? "Connected" : "", () -> open(SettingsIndex.COMPUTER));
         row("storage", "Data and storage", "", storage::open);
         row("battery", "Battery", PowerMode.NAMES[PowerMode.mode(context)], battery::open);
         SettingsKit.group(content);

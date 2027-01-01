@@ -139,13 +139,18 @@ internal class SimSpotify(
         override fun destroy() = close()
     }
 
+    /** How often the page was loaded. */
+    var loads = 0
+        private set
+
     /** Loads the page. Without a connection it fails after a moment. */
     fun load() {
         if (isLoaded) return
         isLoaded = true
+        loads++
         val mine = ++generation
         if (!online) {
-            time.after(3_000L) { if (mine == generation) gone("the page did not load") }
+            time.after(50L) { if (mine == generation) gone("the page did not load") }
             return
         }
         time.after(if (random.chance(weather.slow)) random.between(5_000, 25_000) else random.between(1_800, 4_500)) {

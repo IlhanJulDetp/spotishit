@@ -103,6 +103,9 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
     /** Since when the page has been loading the song it is on (elapsed time), or 0. */
     private var pageLoadingSince = 0L
 
+    /** When the page last failed to load (elapsed time), or 0. The next song does not load it again at once. */
+    private var loadFailedAt = 0L
+
     /** Since when the page has no longer been the active device (elapsed time), or 0. */
     private var idleSince = 0L
 
@@ -193,6 +196,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         val open = page?.takeIf { it.loaded } ?: return
         open.destroy()
         onPageGone("the account changed", signedOut = false)
+        loadFailedAt = 0L
     }
 
     /** Spotishit's player ticked while counting is off. The page was released and closed before (see [switchOff]). */
@@ -250,7 +254,8 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         // A paused song (for example the one restored at start-up) does not load the page; it is
         // loaded once the song plays. While Spotify Catchup sends a play on the page, a paused
         // song leaves the page alone.
-        if (!playing && (page?.loaded != true || lent)) {
+        val resting = page?.loaded != true && loadFailedAt > 0L && host.elapsed() - loadFailedAt < LOAD_AGAIN_MS
+        if (resting || (!playing && (page?.loaded != true || lent))) {
             rememberLocal(id, snapshot)
             return
         }
@@ -968,6 +973,8 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
 
     override fun onPageGone(reason: String, signedOut: Boolean) {
         log("page closed: $reason")
+        // A page that never got as far as its device did not load.
+        loadFailedAt = if (deviceId == null) host.elapsed() else 0L
         if (lent) {
             lent = false
             page = null
@@ -1385,6 +1392,9 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
 
         /** How long after an advertisement item ends Spotify's own transition state is not followed. */
         const val AD_RECOVER_MS = 5_000L
+
+        /** A page that did not load is asked for again at the earliest after this long. */
+        const val LOAD_AGAIN_MS = 10_000L
 
         /** How long the page may play without a mirrored song before it is paused. */
         const val STRAY_MS = 4_000L

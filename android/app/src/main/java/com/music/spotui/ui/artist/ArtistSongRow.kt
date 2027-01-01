@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.stream.NativePrefetch
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.AddedMark
 import com.music.spotui.ui.components.BeatReactiveTrackTitle
 import com.music.spotui.ui.components.SongSwipeRow
 import com.music.spotui.ui.components.offlineUnavailableContent
@@ -115,6 +116,7 @@ internal fun ArtistSongRow(
                         Text(line, color = PageGrey, fontSize = 13.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                AddedMark(song)
                 MarkButton(ArtistGlyphs.Dots, "More options", onMenu, tint = PageGrey, scale = 0.9f, dim = 1f)
             }
         }

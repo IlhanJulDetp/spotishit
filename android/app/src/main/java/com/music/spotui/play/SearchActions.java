@@ -19,6 +19,7 @@ import android.view.View;
 import androidx.navigation.NavController;
 import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.data.preferences.LikedSongPrefKt;
+import com.music.spotui.playlistedit.Added;
 import com.music.spotui.data.preferences.RecentItem;
 import com.music.spotui.data.preferences.RecentItemsPrefKt;
 import com.music.spotui.di.SongPlayer;
@@ -181,9 +182,20 @@ final class SearchActions {
         }
     }
 
-    boolean isLiked(int songId) {
-        return songId != 0
-                && LikedSongPrefKt.isSongLiked(page.host().context(), String.valueOf(songId));
+    /** Whether the song of [row] is in Liked Songs or in a playlist of the listener. */
+    boolean isAdded(SearchRow row) {
+        if (row.songId == 0) {
+            return false;
+        }
+        if (LikedSongPrefKt.isSongLiked(page.host().context(), String.valueOf(row.songId))) {
+            return true;
+        }
+        SongsModel song = row.song();
+        if (song == null) {
+            return false;
+        }
+        Added.ask(song.getSpotifyTrackId());
+        return Added.known(song.getSpotifyTrackId());
     }
 
     /** A tap on a row's save button: likes the song and shows where it is saved. */

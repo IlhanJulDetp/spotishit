@@ -78,6 +78,7 @@ import com.music.spotui.preview.PlaylistPreviews
 import com.music.spotui.releases.NEW_RELEASES_ROUTE
 import com.music.spotui.stream.SettingsHome
 import com.music.spotui.ui.HiddenUiRelease
+import com.music.spotui.ui.accounts.AccountSwitchSheetHost
 import com.music.spotui.ui.artist.ArtistsSheetHost
 import com.music.spotui.ui.artist.CreditsSheetHost
 import com.music.spotui.ui.components.CoveredBySheets
@@ -463,6 +464,7 @@ private fun SheetsOverAll(navController: NavHostController, route: String?, shee
     // The artists of a song, when it has several.
     ArtistsSheetHost(navController)
     CreditsSheetHost(navController)
+    AccountSwitchSheetHost(navController)
     // Where the music plays, opened from the device mark of the mini player and Now Playing.
     ConnectSheetHost()
     // The songs of a list that is downloaded, opened from the download marks of lists and songs.

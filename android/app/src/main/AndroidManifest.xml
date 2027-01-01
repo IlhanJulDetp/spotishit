@@ -40,8 +40,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Optional "All files access", which Android requires before an app may read the current
          wallpaper. Lock screen glow asks for it only to remember the user's background; without it
-         the user picks the picture instead. -->
+         the user picks the picture instead. Android 13 and later also require access to photos. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
 
     <!-- Android Auto: lets the car app service show the templated media player (see
          com.music.spotui.auto.SpotishitCarAppService). -->

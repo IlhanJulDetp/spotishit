@@ -251,7 +251,7 @@ Code adapted from either project keeps its original credit; the details are in
 
 Thank you to everyone who sends code and supports the project:
 
-- **[jo2dan94](https://github.com/jo2dan94)**: pull requests with fixes across the app, and support for the project
+- **[jo2dan94](https://github.com/jo2dan94)** (Jordan): pull requests with fixes across the app, and support for the project
 - **[kyninie](https://github.com/kyninie)** (NiNi): support for the project
 
 ## Contributing

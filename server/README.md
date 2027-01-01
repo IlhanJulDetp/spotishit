@@ -1,6 +1,6 @@
 # Listen together: the server
 
-A small WebSocket server for rooms in which people hear the same music at the same time. Everyone plays the songs with their own app and from their own sources. The server passes on what plays, where, and what comes next. It carries no sound, needs no account and knows nothing about the services behind the songs.
+A small WebSocket server for rooms in which people hear the same music at the same time. The server passes on what plays, where, and what comes next. The host's app can share the file that it plays, which then waits in memory until the guests have fetched it, so that everyone hears the same recording; otherwise everyone plays the songs from their own sources. The server writes no sound to a disk, needs no account and knows nothing about the services behind the songs.
 
 It is [metroserver](https://github.com/MetrolistGroup/metroserver) by the Metrolist project with the changes that [CHANGES.md](CHANGES.md) lists.
 

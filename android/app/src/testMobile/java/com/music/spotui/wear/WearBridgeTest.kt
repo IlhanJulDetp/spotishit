@@ -148,8 +148,9 @@ class WearBridgeTest {
         assertFalse("a word from the player ends the rest", WearBridge.isResting)
     }
 
+    /** Its track id is used by this test only: the app keeps the cover that another test gave a track, and would load it here. */
     private fun song(id: Int) =
-        SongsModel(id, "Track $id", "Album", "Someone", "", "https://open.spotify.com/track/111111111111111111111$id", "111111111111111111111$id")
+        SongsModel(id, "Track $id", "Album", "Someone", "", "https://open.spotify.com/track/wearBridgeTestSong000$id", "wearBridgeTestSong000$id")
 
     private fun send(command: String) {
         WearBridge.onCommand(command)

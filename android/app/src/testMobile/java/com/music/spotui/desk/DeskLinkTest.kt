@@ -341,7 +341,9 @@ class DeskLinkTest {
             while (asked.optString("q") != "read") asked = computer.told()!!
             assertEquals("song", asked.getString("key"))
             computer.piece(asked.getInt("id"), byteArrayOf(1, 2, 3))
+            // The link asks for the songs by itself, before or after the question above.
             asked = computer.told()!!
+            while (asked.optString("q") == "songs") asked = computer.told()!!
             assertEquals("state", asked.getString("q"))
             computer.tell(JSONObject().put("id", asked.getInt("id")).put("e", "no player"))
             assertTrue(done.await(5, TimeUnit.SECONDS))

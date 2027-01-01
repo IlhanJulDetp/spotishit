@@ -27,6 +27,8 @@ import com.music.spotui.di.SpotifyPlaybackContext
 import com.music.spotui.di.TrackRepeat
 import com.music.spotui.stream.PlaybackQueue
 import com.music.spotui.ui.repository.AppRepository
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -71,6 +73,12 @@ class WhySongTest {
     private fun start(list: List<SongsModel> = songs, from: SpotifyPlaybackContext? = null, row: Int = 0) {
         state.replaceQueueByUser(list, from)
         play(list[row], row)
+    }
+
+    /** The state saves a started list by itself, out of sight. A late save would replace the one of the test. */
+    private fun awaitOwnSave() {
+        val writer = CurrentSongState::class.java.getDeclaredField("sessionWriter").apply { isAccessible = true }.get(state) as ExecutorService
+        writer.submit {}.get(30, TimeUnit.SECONDS)
     }
 
     private fun play(song: SongsModel, row: Int) = state.updateSongState("", song.title, song.singer, true, song.id, row, "")
@@ -119,6 +127,7 @@ class WhySongTest {
         val why = listOf(Reason.radio("Why 0", id(0)), Reason(Reason.OFTEN, "Artist 0", "spotify:track:${id(0)}"))
         start(many)
         state.noteReasons(many.drop(1)) { why }
+        awaitOwnSave()
         val kept = state.keptReasons()!!
         assertEquals(2, kept.all.size)
         val bytes = kotlinx.serialization.json.Json.encodeToString(KeptReasons.serializer(), kept).length

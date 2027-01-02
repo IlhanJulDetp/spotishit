@@ -958,6 +958,10 @@ private fun StoreLossless(
 // Search
 // ---------------------------------------------------------------------------------------------
 
+/** What the words of a search are looked for in; a repository is also found by its address. */
+internal fun ExtensionListing.searchText(): String =
+    listOfNotNull(name, tagline, description, publisherName, author, origin).joinToString(" ").lowercase()
+
 private enum class SearchFilter(val label: String) { All("All"), Lossless("Lossless"), Play("Plays music"), Download("Downloads"), Lyrics("Lyrics"), Look("Looks") }
 
 @Composable
@@ -976,8 +980,7 @@ private fun StoreSearch(
     val all = remember(state) { storeListings(state) }
     val words = query.trim().lowercase().split(' ').filter { it.isNotBlank() }
     val results = all.filter { listing ->
-        val text = (listing.name + " " + listing.tagline + " " + listing.description + " " + listing.publisherName).lowercase()
-        words.all { it in text } && when (filter) {
+        words.all { it in listing.searchText() } && when (filter) {
             SearchFilter.All -> true
             SearchFilter.Lossless -> listing.lossless
             SearchFilter.Play -> ExtensionFeature.Play in listing.features

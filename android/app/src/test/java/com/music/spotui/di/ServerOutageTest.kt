@@ -269,16 +269,18 @@ class ServerOutageTest {
         (field("pluginServingProvider").get(null) as MutableMap<String, String>)[songs[0].url] = "source"
         field("pluginStreamReopened").set(null, songs[0].url to "source")
         listener().onPlayerError(answered(502))
-        // The sources are asked once no whole copy of the song was found, which another thread looks for.
-        repeat(200) {
-            if (field("serverFailedFor").get(null) != null) return@repeat
-            Thread.sleep(10)
-            shadowOf(Looper.getMainLooper()).idle()
-        }
+        afterTheLookForACopy { field("serverFailedFor").get(null) != null }
         fail(PluginHostError.AllProvidersFailed("stream", listOf(attempt("other", missing()))))
         assertEquals(songs[0].url, query)
         assertTrue(recovering())
         assertEquals(95_000L, SongPlayer.retryPositionFor(songs[0].url))
+    }
+
+    /** The sources are asked once no whole copy of the song was found, which another thread looks for. */
+    private fun afterTheLookForACopy(done: () -> Boolean) = repeat(200) {
+        if (done()) return
+        Thread.sleep(10)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     /** The beginning in the cache came from another file of the song; its source still has the song itself. */
@@ -295,6 +297,7 @@ class ServerOutageTest {
         leftOut.remove(songs[0].url)
         val outdated = DeferredStreamDataSource.OutdatedCopyException("Stream for Song no longer matches the cached copy")
         listener().onPlayerError(PlaybackException("Source error", outdated, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
+        afterTheLookForACopy { field("pluginStreamReopened").get(null) != null }
         assertTrue("the source stays in use", leftOut[songs[0].url].isNullOrEmpty())
         assertEquals("it is asked once more", songs[0].url to "source", field("pluginStreamReopened").get(null))
         assertEquals("from the same moment", 69_964L, SongPlayer.retryPositionFor(songs[0].url))

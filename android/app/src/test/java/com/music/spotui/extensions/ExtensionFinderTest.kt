@@ -16,6 +16,7 @@ import com.music.spotui.orpheon.OrpheonPackage
 import com.music.spotui.orpheon.OrpheonPackageStore
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.host.PluginHost
+import com.music.spotui.ui.extensions.searchText
 import com.music.spotui.ui.extensions.storeListings
 import com.music.spotui.ui.extensions.toDiscover
 import java.io.File
@@ -65,6 +66,7 @@ class ExtensionFinderTest {
         web[CODEBERG] = DOWN
         web["to:https://github.com/one/a/releases/latest"] = "https://github.com/one/a/releases/tag/v1.2"
         web["https://raw.githubusercontent.com/one/a/v1.2/manifest.json"] = manifest(2, "1.2.0")
+        web["https://raw.githubusercontent.com/one/a/HEAD/manifest.json"] = manifest(3, "1.3.0")
         web["https://raw.githubusercontent.com/three/copy/HEAD/manifest.json"] = manifest(9, "9.0.0")
         web["https://gitlab.com/group/sub/b/-/raw/HEAD/manifest.json"] = manifest(1, "1.0.0", id = "org.example.b")
 
@@ -97,7 +99,7 @@ class ExtensionFinderTest {
     fun `new and changed repositories are found within minutes`() = runBlocking {
         web[GITLAB] = "[]"
         web[CODEBERG] = """{"data":[]}"""
-        for (app in listOf("orpheon", "myspoti", "revera", "spotishit")) web[named(app)] = """{"items":[]}"""
+        nothingNamed()
         web[GITHUB] = """{"items":[${repo("one/a", 1, 5)}]}"""
         web["https://raw.githubusercontent.com/one/a/HEAD/manifest.json"] = manifest(1, "1.0.0")
         val finder = finder()
@@ -105,7 +107,7 @@ class ExtensionFinderTest {
         assertEquals(listOf("1.0.0"), finder.found.map { it.manifest.version })
 
         // Without the topic, but named as an extension; the template and a page without a manifest are none.
-        web[named("revera")] = """{"items":[${repo("two/b", 2, 0)},${repo("two/site", 3, 9)},""" +
+        web[named("revera+extension")] = """{"items":[${repo("two/b", 2, 0)},${repo("two/site", 3, 9)},""" +
             repo("two/template", 4, 9).replaceFirst("{", "{\"is_template\":true,") + "]}"
         web["https://raw.githubusercontent.com/two/b/HEAD/manifest.json"] = manifest(1, "1.0.0", id = "org.example.b")
         web["https://raw.githubusercontent.com/two/template/HEAD/manifest.json"] = manifest(1, "1.0.0", id = "org.example.template")
@@ -131,12 +133,51 @@ class ExtensionFinderTest {
     }
 
     @Test
+    fun `an extension stays when a search leaves it out or is refused`() = runBlocking {
+        web[GITLAB] = "[]"
+        web[CODEBERG] = """{"data":[]}"""
+        nothingNamed()
+        web[GITHUB] = """{"items":[${repo("one/duet", 1, 5)},${repo("two/b", 2, 0)}]}"""
+        web["https://raw.githubusercontent.com/one/duet/HEAD/manifest.json"] = manifest(1, "1.0.0")
+        web["https://raw.githubusercontent.com/two/b/HEAD/manifest.json"] = manifest(1, "1.0.0", id = "org.example.b")
+        val finder = finder()
+        finder.refresh(emptyList(), everything = true)
+        fun pages() = finder.found.map { it.repository.path }
+        assertEquals(listOf("one/duet", "two/b"), pages())
+
+        // One has a new name, and the other is not among the newest any more.
+        web[GITHUB] = """{"items":[${repo("one/marea", 1, 5)}]}"""
+        web["https://raw.githubusercontent.com/one/marea/HEAD/manifest.json"] = manifest(2, "2.0.0")
+        nowMs += 11 * 60_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals(listOf("one/marea", "two/b"), pages())
+
+        // A refused search loses nothing, and is repeated after a minute.
+        web[GITHUB] = DOWN
+        nowMs += 11 * 60_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals(listOf("one/marea", "two/b"), pages())
+        web[GITHUB] = """{"items":[${repo("one/marea", 1, 5)},${repo("three/c", 3, 9)}]}"""
+        web["https://raw.githubusercontent.com/three/c/HEAD/manifest.json"] = manifest(1, "1.0.0", id = "org.example.c")
+        nowMs += 61_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals(listOf("three/c", "one/marea", "two/b"), pages())
+
+        // Its developer took it away.
+        web.remove("https://raw.githubusercontent.com/two/b/HEAD/manifest.json")
+        nowMs += 7 * 3_600_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals(listOf("three/c", "one/marea"), pages())
+    }
+
+    @Test
     fun `two extensions with the same id are both offered`() = runBlocking {
         web[GITHUB] = """{"items":[${repo("one/a", 1, 2)},${repo("two/b", 2, 0)},${repo("three/fork", 3, 0)}]}"""
         web["https://raw.githubusercontent.com/one/a/HEAD/manifest.json"] = manifest(1, "1.0.0")
         web["https://raw.githubusercontent.com/two/b/HEAD/manifest.json"] = manifest(7, "3.0.0").replace("Sample", "Other")
         web["https://raw.githubusercontent.com/three/fork/HEAD/manifest.json"] = manifest(1, "1.0.0")
         val host = PluginHost(app)
+        OrpheonRuntime.resetForTest()
         OrpheonRuntime.initialize(app, host)
         val store = BundleExtensionStore(app, hostProvider = { host }, chartsEnabled = false, finder = finder())
         suspend fun rows(expected: List<String>) =
@@ -145,6 +186,7 @@ class ExtensionFinderTest {
         store.refreshCatalog(force = false)
         val first = rows(listOf("orpheon.$ID", "orpheon.$ID@two/b"))
         assertEquals(listOf("Sample", "Other"), first.map { it.name })
+        assertTrue("found by its address", "github.com/two/b" in first[1].searchText())
 
         // The one that is installed has the id, and the other one can still be chosen.
         val zip = File(app.cacheDir, "same-id.zip").also { zip(it, manifest(7, "3.0.0").replace("Sample", "Other")) }
@@ -154,6 +196,7 @@ class ExtensionFinderTest {
             assertEquals(listOf(ExtensionPhase.NotInstalled(true), ExtensionPhase.Installed), after.map { it.phase })
         } finally {
             OrpheonRuntime.remove(ID)
+            OrpheonRuntime.resetForTest()
             host.close()
         }
     }
@@ -247,6 +290,11 @@ class ExtensionFinderTest {
         assertEquals(listOf("free", "new", "other"), toDiscover(storeListings(state), tapped = setOf("new")).map { it.id })
     }
 
+    private fun nothingNamed() {
+        for (words in listOf("orpheon", "myspoti+NOT+myspotify", "revera+extension", "spotishit+extension")) web[named(words)] = """{"items":[]}"""
+        for (words in listOf("myspoti+NOT+myspotify", "orpheon+extension")) web[named(words, "readme")] = """{"items":[]}"""
+    }
+
     private fun repo(path: String, id: Int, stars: Int) =
         """{"full_name":"$path","id":$id,"owner":{"id":${id * 10}},"pushed_at":"${today}T10:00:00Z","stargazers_count":$stars}"""
 
@@ -268,8 +316,8 @@ class ExtensionFinderTest {
     }
 
     private companion object {
-        fun named(app: String) =
-            "https://api.github.com/search/repositories?q=$app+extension+in:name,description,topics+fork:true+archived:false&sort=updated&order=desc&per_page=100"
+        fun named(words: String, place: String = "name,description,topics") =
+            "https://api.github.com/search/repositories?q=$words+in:$place+fork:true+archived:false&sort=updated&order=desc&per_page=100"
 
         const val ID = "org.example.a"
         const val DOWN = "down"

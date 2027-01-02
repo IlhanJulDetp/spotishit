@@ -84,6 +84,7 @@ class PageRendererGoneTest {
             """{"id":"$id","name":"Page","version":"1.0.0","main":"main.js","actions":[{"name":"webview.page"}]}""",
         )
         PluginHost(app).use { host ->
+            OrpheonRuntime.resetForTest()
             OrpheonRuntime.initialize(app, host)
             val intent = Intent(app, OrpheonPageActivity::class.java).putExtra(OrpheonPages.EXTRA_ID, id)
             val controller = Robolectric.buildActivity(OrpheonPageActivity::class.java, intent).setup()

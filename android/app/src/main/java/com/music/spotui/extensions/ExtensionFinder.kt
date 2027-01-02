@@ -63,12 +63,13 @@ internal fun OrpheonManifest.asksMoreThan(earlier: OrpheonManifest): Boolean =
  * The extensions of other developers. Every public repository on GitHub, GitLab and Codeberg with the
  * topic `myspoti-extension` is offered, as in the stores of Orpheon, Myspoti and Revera, so a developer
  * needs to announce an extension nowhere else. On GitHub, repositories without the topic count as well
- * when their name or description calls them an extension for one of these apps. The same data tells
- * whether an installed one has a newer version in the repository it came from.
+ * when they name one of these apps and have a manifest. The same data tells whether an installed one
+ * has a newer version in the repository it came from.
  *
  * The manifests are read from the files of the repositories. What was found is kept in [kept] and
  * searched again after a few minutes at the earliest; until six hours have passed, only repositories
- * that changed are read again. A search without an answer leaves the extensions of its host as they were.
+ * that changed are read again. A search gives the newest hundred, so an extension stays in the list
+ * until its repository has none any more, also when a search has no answer.
  */
 internal class ExtensionFinder(
     private val kept: File,
@@ -121,14 +122,18 @@ internal class ExtensionFinder(
             val readAll = everything && abs(clockMs() - readAtMs) >= READ_AGAIN_MS
             if (everything) {
                 val answers = coroutineScope {
-                    SEARCHES.map { (host, address) -> async(few) { host to attempt { search(host, address) } } }.awaitAll()
+                    searches(deep = readAll).map { (host, address) -> async(few) { host to attempt { search(host, address) } } }.awaitAll()
                 }
-                answers.forEach { (_, answer) -> answer?.forEach { candidates.putIfAbsent(it.origin.repository, it) } }
-                val silent = answers.filter { it.second == null }.map { it.first }
-                before.filter { it.repository.host in silent }.forEach { candidates.putIfAbsent(it.repository, it.candidate()) }
-                if (silent.size < answers.size) {
+                answers.flatMap { it.second.orEmpty() }.forEach { candidates.putIfAbsent(it.origin.repository, it) }
+                // The numbers stay when a repository gets another name.
+                val told = candidates.values.mapTo(HashSet()) { it.origin.repository.host to it.origin.ids }
+                before.filter { it.repository.host to it.origin.ids !in told }.forEach { candidates.putIfAbsent(it.repository, it.candidate()) }
+                val refused = answers.any { it.first == Host.GITHUB && it.second == null }
+                if (!refused) {
                     searchedAtMs = clockMs()
                     if (readAll) readAtMs = searchedAtMs
+                } else if (answers.any { it.second != null }) {
+                    searchedAtMs = clockMs() - SEARCH_AGAIN_MS + REFUSED_AGAIN_MS
                 }
                 attempt { readBlocked() }?.let { blocked = it }
             } else {
@@ -238,8 +243,12 @@ internal class ExtensionFinder(
     /** The extension in the repository of [candidate], or null when it holds none. */
     private fun describe(candidate: Candidate): FoundExtension? {
         val repository = candidate.origin.repository
-        val tag = redirect(repository.newestRelease)?.let(ExtensionRepository::tagIn)
-        val found = read(repository.file(tag, "manifest.json"))?.let { found(candidate, tag, it) }
+        // Most of what the searches find has no manifest, which one question settles.
+        val present = read(repository.file(null, "manifest.json"))
+        val tag = present?.let { redirect(repository.newestRelease) }?.let(ExtensionRepository::tagIn)
+        val released = tag?.let { read(repository.file(it, "manifest.json")) }
+        // A release without a manifest is one of something else.
+        val found = released?.let { found(candidate, tag, it) } ?: present?.let { found(candidate, null, it) }
         if (found == null) empty[repository] = candidate.updatedAt
         return found
     }
@@ -264,6 +273,9 @@ internal class ExtensionFinder(
             searchedAtMs = json.optLong("at")
             readAtMs = json.optLong("readAt")
             blocked = json.optJSONArray("blocked").let { list -> (0 until (list?.length() ?: 0)).mapTo(HashSet()) { list!!.getString(it) } }
+            json.optJSONObject("empty")?.let { pages ->
+                pages.keys().forEach { page -> ExtensionRepository.of(page)?.let { empty[it] = pages.getString(page) } }
+            }
             json.optJSONArray("downloads").objects().forEach { downloads[it.getString("page")] = it.getLong("count") to it.getLong("at") }
             all = json.optJSONArray("found").objects().mapNotNull { item ->
                 val repository = ExtensionRepository.of(item.getString("page")) ?: return@mapNotNull null
@@ -280,7 +292,7 @@ internal class ExtensionFinder(
         }
         val counts = downloads.map { (page, read) -> JSONObject().put("page", page).put("count", read.first).put("at", read.second) }
         val json = JSONObject().put("at", searchedAtMs).put("readAt", readAtMs).put("blocked", JSONArray(blocked)).put("found", JSONArray(items))
-            .put("downloads", JSONArray(counts))
+            .put("downloads", JSONArray(counts)).put("empty", JSONObject(empty.mapKeys { it.key.page }))
         runCatching { kept.writeText(json.toString()) }.onFailure { Log.w(TAG, "Could not keep the search result: ${it.message}") }
     }
 
@@ -288,6 +300,9 @@ internal class ExtensionFinder(
         const val TAG = "ExtensionFinder"
         const val TOPIC = "myspoti-extension"
         const val SEARCH_AGAIN_MS = 10L * 60L * 1_000L
+
+        /** After a search that GitHub refused: it answers ten in a minute, to all devices behind one address together. */
+        const val REFUSED_AGAIN_MS = 60L * 1_000L
         const val READ_AGAIN_MS = 6L * 60L * 60L * 1_000L
         const val DOWNLOADS_AGAIN_MS = 24L * 60L * 60L * 1_000L
 
@@ -302,12 +317,19 @@ internal class ExtensionFinder(
         /** The requests that run beside each other. */
         val few = Dispatchers.IO.limitedParallelism(8)
 
-        /** The apps that run these packages, as repositories name them. */
-        val APPS = listOf("orpheon", "myspoti", "revera", "spotishit")
+        /**
+         * The words of each search on GitHub beside the topic. Where the name of an app is also that of
+         * much else, the repository has to call itself an extension.
+         */
+        val NAMED = listOf("orpheon", "myspoti+NOT+myspotify", "revera+extension", "spotishit+extension")
+            .map { "$it+in:name,description,topics" }
 
-        /** Each address is one search; GitHub answers ten in a minute. */
-        val SEARCHES: List<Pair<Host, String>> =
-            (listOf("topic:$TOPIC") + APPS.map { "$it+extension+in:name,description,topics" }).map { words ->
+        /** Those that only their text calls so. They are asked for when everything is read again. */
+        val TOLD = listOf("myspoti+NOT+myspotify+in:readme", "orpheon+extension+in:readme")
+
+        /** The addresses of all searches, with [deep] also those in the texts. */
+        fun searches(deep: Boolean): List<Pair<Host, String>> =
+            (listOf("topic:$TOPIC") + NAMED + if (deep) TOLD else emptyList()).map { words ->
                 Host.GITHUB to "https://api.github.com/search/repositories?q=$words+fork:true+archived:false&sort=updated&order=desc&per_page=100"
             } + listOf(
                 Host.GITLAB to "https://gitlab.com/api/v4/projects?topic=$TOPIC&visibility=public&archived=false&order_by=last_activity_at&sort=desc&per_page=100",

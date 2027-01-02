@@ -13,12 +13,15 @@ package com.music.spotui.ui.components
 
 import android.view.View
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -96,6 +99,7 @@ import com.music.spotui.stream.PlaybackArtwork
 import com.music.spotui.stream.PlaybackOfflineSignal
 import com.music.spotui.stream.ProviderBridge
 import com.music.spotui.tvsync.TvCast
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.MiniFrame
 import com.music.spotui.ui.nowplaying.NowPlayingPane
 import com.music.spotui.ui.screens.MiniMusicVideo
@@ -108,6 +112,7 @@ import com.music.spotui.ui.theme.ZiroOutline
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
+import com.music.spotui.ui.window.windowLayout
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.update.canCancel
 import com.music.spotui.update.message
@@ -286,7 +291,7 @@ fun MiniPlayer(navController: NavHostController, frame: MiniFrame = MiniFrame.of
                         MiniTexts(player, status, fit = miniTextFit(frame.height, LocalDensity.current.fontScale))
                     }
                 }
-                Row(
+                if (immersive) ImmersiveMiniButtons(player, songId, status, tint, frame.line) else Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -296,6 +301,26 @@ fun MiniPlayer(navController: NavHostController, frame: MiniFrame = MiniFrame.of
                 }
             }
             MiniProgressLine(navController, player, songId, engine, status, side = if (frame.tall) 4.dp else 20.dp)
+        }
+    }
+}
+
+/** The narrowest window whose mini player has room for the next button as well. */
+private const val ROOM_FOR_NEXT = 380
+
+/** The buttons of the Immersive structure, each as large as a finger. In one [line] with the tabs only play is left. */
+@Composable
+private fun ImmersiveMiniButtons(player: PlayerViewModel, songId: Int, status: State<MiniStatus>, tint: Color, line: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AnimatedVisibility(!line, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ConnectMark()
+                MiniSaveButton(player, songId, touch = 44.dp)
+            }
+        }
+        MiniPlayButton(player, status, tint, touch = 44.dp)
+        AnimatedVisibility(!line && windowLayout().widthDp >= ROOM_FOR_NEXT, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            MiniNextButton(player, touch = 40.dp)
         }
     }
 }
@@ -342,12 +367,12 @@ private fun TallMini(
 
 /** Goes to the next song. */
 @Composable
-private fun MiniNextButton(player: PlayerViewModel) {
+private fun MiniNextButton(player: PlayerViewModel, touch: Dp = 32.dp) {
     val context = LocalContext.current
     val source = remember { MutableInteractionSource() }
     val label = Lang.t("Next")
     Box(
-        Modifier.size(32.dp).vibePress(source).semantics { contentDescription = label }
+        Modifier.size(touch).vibePress(source).semantics { contentDescription = label }
             .clickable(source, indication = null, role = Role.Button) { player.playNextSongs(player.queue.value, context) },
         contentAlignment = Alignment.Center,
     ) {
@@ -665,7 +690,7 @@ private fun ConnectMark() {
  * a saved song shows the same sheet (Liked Songs and playlists).
  */
 @Composable
-private fun MiniSaveButton(player: PlayerViewModel, songId: Int) {
+private fun MiniSaveButton(player: PlayerViewModel, songId: Int, touch: Dp = 32.dp) {
     val context = LocalContext.current
     // Read with the song, so the save mark never shows the previous song's state for a frame.
     var isLiked by remember(songId) {
@@ -679,12 +704,12 @@ private fun MiniSaveButton(player: PlayerViewModel, songId: Int) {
     val burst = rememberLikeBurst(isLiked, songId)
     val view = LocalView.current
     if (track != null && EpisodeNow.episodeId(track.url) != null) {
-        EpisodeSaveButton(track, size = 22.dp, touch = 32.dp, off = ZiroTextPrimary)
+        EpisodeSaveButton(track, size = 22.dp, touch = touch, off = ZiroTextPrimary)
     } else if (SaveSheet.canSave(track?.url)) SaveButton(
         saved = com.music.spotui.playlistedit.rememberAdded(track?.spotifyTrackId.orEmpty(), isLiked),
         item = songId,
         size = 22.dp,
-        touch = 32.dp,
+        touch = touch,
         modifier = Modifier.likeBurst(burst, AppPalette, ZiroRed, spread = 0.55f),
         off = ZiroTextPrimary,
     ) { SaveSheet.tap(context, view, track) }
@@ -692,7 +717,7 @@ private fun MiniSaveButton(player: PlayerViewModel, songId: Int) {
 
 /** Plays, pauses, or cancels what is being loaded; its face follows the vibe and the song's colour [tint]. */
 @Composable
-private fun MiniPlayButton(player: PlayerViewModel, state: State<MiniStatus>, tint: Color) {
+private fun MiniPlayButton(player: PlayerViewModel, state: State<MiniStatus>, tint: Color, touch: Dp = 32.dp) {
     val status = state.value
     val playing = player.currentSongPlayingState.value
     val vibe = Vibes.current
@@ -709,13 +734,7 @@ private fun MiniPlayButton(player: PlayerViewModel, state: State<MiniStatus>, ti
     val faceClock = rememberFaceClock(face && playing &&
         (vibe.button == ButtonStyle.DISCO || vibe.button == ButtonStyle.CANDY))
     Box(
-        modifier = Modifier.size(32.dp)
-            .vibePress(source, ring = if (vibe.button == ButtonStyle.NEON) faceColors.accent else ZiroTextPrimary)
-            // Neon and glass faces draw a little past the button.
-            .redrawnAlone(room = 10.dp)
-            .drawBehind {
-                if (face) drawFace(vibe.button, faceColors, faceClock.value, if (playing) 1f else 0.35f, small = true)
-            }
+        modifier = Modifier.size(touch)
             .semantics { contentDescription = transportLabel }
             .clickable(
                 interactionSource = source,
@@ -727,6 +746,13 @@ private fun MiniPlayButton(player: PlayerViewModel, state: State<MiniStatus>, ti
                 } else {
                     SongPlayer.playByListener()
                 }
+            }
+            .padding((touch - 32.dp) / 2)
+            .vibePress(source, ring = if (vibe.button == ButtonStyle.NEON) faceColors.accent else ZiroTextPrimary)
+            // Neon and glass faces draw a little past the button.
+            .redrawnAlone(room = 10.dp)
+            .drawBehind {
+                if (face) drawFace(vibe.button, faceColors, faceClock.value, if (playing) 1f else 0.35f, small = true)
             },
         contentAlignment = Alignment.Center,
     ) {

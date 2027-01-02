@@ -171,6 +171,7 @@ internal fun TvLikedSongsScreen(
         loading = songsResp is Response.Loading && songs.isEmpty(),
         songs = songs,
         chrome = chrome,
+        playsFrom = likedSongsViewModel::playsFrom,
         onPlayAll = {
             likedSongsViewModel.startOrdered(songs)?.let { startTvTrack(context, it, 0, likedSongsViewModel::updateSongState) }
         },
@@ -227,6 +228,7 @@ internal fun TvPlaylistScreen(
         loading = songsResp is Response.Loading && songs.isEmpty(),
         songs = songs,
         chrome = chrome,
+        playsFrom = playlistViewModel::playsFrom,
         onPlayAll = {
             playlistViewModel.startOrdered(songs)?.let { startTvTrack(context, it, 0, playlistViewModel::updateSongState) }
         },
@@ -285,6 +287,7 @@ internal fun TvAlbumScreen(
         loading = songsResp is Response.Loading && songs.isEmpty(),
         songs = songs,
         chrome = chrome,
+        playsFrom = albumViewModel::playsFrom,
         onPlayAll = {
             songs.firstOrNull()?.let {
                 albumViewModel.updateQueue(songs)
@@ -344,6 +347,7 @@ internal fun TvArtistScreen(
         songs = songs,
         extraReleases = releases,
         chrome = chrome,
+        playsFrom = artistViewModel::playsFrom,
         onPlayAll = {
             songs.firstOrNull()?.let {
                 artistViewModel.updateQueue(songs)
@@ -383,7 +387,8 @@ internal fun startTvTrack(
 /**
  * The page of a playlist, album, artist or podcast show: cover, name and buttons on the left, its
  * rows on the right. [songRows] is false when the rows are podcast episodes, which have no song
- * menu and are not prepared ahead. Without [onShuffleAll] there is no Shuffle button.
+ * menu and are not prepared ahead. Without [onShuffleAll] there is no Shuffle button. While the
+ * music [playsFrom] this page, its Play button pauses and resumes.
  */
 @Composable
 internal fun TvCollectionDetailScaffold(
@@ -400,6 +405,7 @@ internal fun TvCollectionDetailScaffold(
     songs: List<SongsModel>,
     extraReleases: List<AlbumsModel> = emptyList(),
     chrome: TvDetailChrome,
+    playsFrom: (List<SongsModel>) -> Boolean,
     onPlayAll: () -> Unit,
     onShuffleAll: (() -> Unit)?,
     onPlayIndex: (Int) -> Unit,
@@ -470,8 +476,8 @@ internal fun TvCollectionDetailScaffold(
     val likeChanges by com.music.spotui.play.LikeBus.REVISION.collectAsState()
     val phoneDownloads by PhoneDownloadCatalog.entries.collectAsState()
 
-    val holdsCurrentSong = remember(songs, currentSongId) { songs.any { it.id == currentSongId } }
-    val isActiveCollectionPlaying = isPlaying && holdsCurrentSong
+    val isStarted = playsFrom(songs)
+    val isActiveCollectionPlaying = isPlaying && isStarted
 
     TvCoverAmbience(coverUri = ambienceCover) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -625,7 +631,7 @@ internal fun TvCollectionDetailScaffold(
                                 when {
                                     isActiveCollectionPlaying -> SongPlayer.pauseByListener()
                                     // A paused track from this list resumes where it stopped.
-                                    holdsCurrentSong -> SongPlayer.playByListener()
+                                    isStarted -> SongPlayer.playByListener()
                                     else -> onPlayAll()
                                 }
                             },

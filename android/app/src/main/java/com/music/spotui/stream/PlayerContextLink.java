@@ -212,6 +212,16 @@ public final class PlayerContextLink {
         return new String[] {path.get(0), key != null ? key : path.size() > 1 ? path.get(1) : ""};
     }
 
+    /** Whether two such routes lead to the same page. An album or artist can be known by its name alone. */
+    public static boolean samePage(String one, String other) {
+        if (one.equals(other)) return true;
+        String[] a = phonePage(one);
+        String[] b = phonePage(other);
+        if (!a[0].equals(b[0])) return false;
+        boolean named = a.length > 2 && b.length > 2 && (a[1].isEmpty() || b[1].isEmpty());
+        return named ? a[2].equals(b[2]) : a[1].equals(b[1]);
+    }
+
     /** Whether [nav] shows the page of [target] already, so that it is not opened a second time. */
     static boolean isShown(NavController nav, String[] target) {
         NavBackStackEntry page = nav.getCurrentBackStackEntry();

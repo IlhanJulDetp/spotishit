@@ -181,7 +181,7 @@ internal fun SheetTile(
         modifier = modifier
             .height(if (icon != null) iconTileHeight() else 52.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(QueueTileColor)
+            .background(LocalQueueTile.current)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp),
     ) {

@@ -160,11 +160,14 @@ Manifest `CAPABILITIES` tokens map 1:1 to bit flags in `PluginContract.Capabilit
 
 The extension store also lists script packages (Orpheon packages) that their developers publish themselves. No registration with Spotishit is needed:
 
-1. A public repository on GitHub, GitLab or Codeberg has the topic `myspoti-extension` and a `manifest.json` in its root, beside the script and the icon that the manifest names.
+1. A public repository on GitHub, GitLab or Codeberg has the topic `myspoti-extension` and a `manifest.json` in its root, beside the script and the icon that the manifest names. On GitHub the store also finds repositories without the topic whose name, description or topics call them an extension for Orpheon, MySpoti, Revera or Spotishit. Repositories that are templates are left out. An open store searches again after ten minutes and reads only the repositories that have changed; every six hours it reads all of them.
 2. With releases, the newest release is offered: its attached `extension.zip` when there is one, otherwise the files at its tag. Without releases, the files of the default branch are offered.
 3. A new version needs a higher `versionCode` in the manifest. Installed copies are updated from the repository they came from, once a day. A version that asks for more actions or more hosts than the installed one is shown to the listener first.
 4. The manifest can name a wide picture with `banner`, such as `"banner": "banner.png"`, a file of the repository. The store shows it behind the extension; without one it paints a haze in the colours of the icon. Extensions of the signed catalog use their first `screenshots` entry the same way.
-5. A repository without changes for 18 months is left out, and so are the entries of the [shared block list](https://github.com/kota-zo/myspoti-extensions). When several repositories hold a package with the same id, the one with most stars is listed; the signed catalog of Spotishit comes before all of them.
+5. A repository without changes for 18 months is left out, and so are the entries of the [shared block list](https://github.com/kota-zo/myspoti-extensions). Use an id of your own: packages made from the same template can share one, and only one of them can be installed. The store lists each of them when their names differ; of several with the same id and name it lists the one with most stars, an original before its forks. The signed catalog of Spotishit comes before all of them.
+
+6. `"atmos": true` in the manifest says that the extension returns Dolby Atmos (E-AC-3 with Joint Object Coding) for songs that have it. Only such extensions are asked for that quality; the others are asked for their best stereo audio at once.
+7. An extension is listed for Lossless, Hi-Res or Dolby Atmos once the app has verified three different songs of it in that quality on the device, or when three devices that take part in Top charts report it. Lossless and Hi-Res are measured from the decoded audio, Dolby Atmos from the stream itself.
 
 These packages are marked as unverified, and the install sheet names the repository, what the package adds and the sites it can reach. The same sheet appears for an address that the listener types and for a `.zip` file.
 

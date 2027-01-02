@@ -395,6 +395,7 @@ object SpotishitPlugins {
         com.music.spotui.downloads.DownloadPatience.apply(application, created)
         // Follow my order exactly and Find the best quality (Order tab of the extension store).
         com.music.spotui.extensions.SourceRules.install(application, created.dispatcher)
+        com.music.spotui.extensions.VerifiedQuality.install(application)
         // Background lookups reach each extension at most once every 2.5 s (every 10 s for an hour
         // after it reported a rate limit), so preparing a screen of songs is not a burst of requests.
         created.dispatcher.backgroundSpacingMs = BACKGROUND_SPACING_MS

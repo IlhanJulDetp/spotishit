@@ -49,6 +49,7 @@ import com.music.spotui.NewerAndroid;
 import com.music.spotui.lyrics.SpicyPerformance;
 import com.music.spotui.play.SearchOverlay;
 import com.music.spotui.ui.components.ComposeDraw;
+import com.music.spotui.ui.immersive.ImmersiveKt;
 import com.music.spotui.ui.navigation.PageSides;
 import com.music.spotui.ui.navigation.Routes;
 import com.music.spotui.ui.nowplaying.NowPlayingPane;
@@ -110,6 +111,8 @@ public final class LookUi {
     private static float pageY;
     private static float navX;
     private static float navY;
+    private static float orbX;
+    private static float orbY;
     private static float miniX;
     private static float miniY;
     private static volatile WeakReference<LayoutCoordinates> miniPlace;
@@ -545,6 +548,46 @@ public final class LookUi {
         return lift > 0 ? ComposeDraw.bottomPadding(drawn, lift) : drawn;
     }
 
+    /** Draws the tabs of the Immersive structure in the bar's material, as a capsule of their own. */
+    public static Modifier tabsCapsule(Modifier modifier) {
+        Restyle.read();
+        Modifier placed = onPlaced(modifier, place -> {
+            long at = LayoutCoordinatesKt.positionInRoot(place);
+            navX = first(at);
+            navY = second(at);
+        });
+        return drawBehind(placed, scope -> drawCapsule(scope, NAV, navX, navY));
+    }
+
+    /** Draws the round Search beside {@link #tabsCapsule}. */
+    public static Modifier searchCapsule(Modifier modifier) {
+        Restyle.read();
+        Modifier placed = onPlaced(modifier, place -> {
+            long at = LayoutCoordinatesKt.positionInRoot(place);
+            orbX = first(at);
+            orbY = second(at);
+        });
+        return drawBehind(placed, scope -> drawCapsule(scope, ORB, orbX, orbY));
+    }
+
+    /** A classic look, which has no material for its bars, gets a plain surface. */
+    private static void drawCapsule(DrawScope s, LookGlass.Slot slot, float x, float y) {
+        try {
+            ensureTick();
+            if (tick != null) tick.getFloatValue();
+            int material = classic ? Looks.SOLID : look.i(Looks.NAV_MATERIAL);
+            prepare(x, y, material);
+            float height = ComposeDraw.height(s);
+            float round = classic ? 1f : Math.max(look.f(Looks.NAV_ROUND), 0.35f);
+            BOX.set(0, 0, ComposeDraw.width(s), height);
+            LookGlass.material(
+                    canvasOf(s), SCENE, slot, BOX, round * height / 2f, material, true, false,
+                    LookGlass.SHADOW_BELOW);
+        } catch (Throwable ignored) {
+            // The tabs stay usable without their background.
+        }
+    }
+
     private static void drawNav(DrawScope s) {
         try {
             if (tick != null) tick.getFloatValue();
@@ -594,9 +637,9 @@ public final class LookUi {
         return ComposeDraw.verticalGradient(stops);
     }
 
-    /** The colour of the strip below a docked bar that covers it, or null for the gradient. */
+    /** The colour of the strip below a docked bar that covers it, or null for the gradient. The Immersive bars always float. */
     private static Integer dockedColor() {
-        if (look.i(Looks.NAV_LAYOUT) != Looks.DOCKED) return null;
+        if (look.i(Looks.NAV_LAYOUT) != Looks.DOCKED || ImmersiveKt.getImmersive()) return null;
         return switch (look.i(Looks.NAV_MATERIAL)) {
             case Looks.OUTLINE -> role(BACKGROUND);
             case Looks.SOLID -> role(SURFACE);
@@ -784,18 +827,24 @@ public final class LookUi {
         return overTabs ? LookGlass.SHADOW_NONE : LookGlass.SHADOW_ALL;
     }
 
+    /** The shape of the mini player. The Immersive bars float, so a docked one is a pill there. */
+    private static int miniForm() {
+        int shape = look.i(Looks.MINI_SHAPE);
+        return shape == Looks.DOCK && ImmersiveKt.getImmersive() ? Looks.PILL : shape;
+    }
+
     /** The gap beside the mini player in dp. */
     public static float miniSide(float v) {
         Restyle.read();
         if (classic) return v;
-        return look.i(Looks.MINI_SHAPE) == Looks.DOCK ? 0 : look.f(Looks.MINI_MARGIN);
+        return miniForm() == Looks.DOCK ? 0 : look.f(Looks.MINI_MARGIN);
     }
 
     /** The gap below the mini player in dp. */
     public static float miniBottom(float v) {
         Restyle.read();
         if (classic) return v;
-        if (look.i(Looks.MINI_SHAPE) == Looks.DOCK) return 0;
+        if (miniForm() == Looks.DOCK) return 0;
         return look.i(Looks.NAV_LAYOUT) == Looks.DOCKED ? v : Math.max(v, 10);
     }
 
@@ -809,7 +858,7 @@ public final class LookUi {
     public static float miniInset(float v) {
         Restyle.read();
         if (classic) return v;
-        return switch (look.i(Looks.MINI_SHAPE)) {
+        return switch (miniForm()) {
             case Looks.PILL -> Math.max(v, look.f(Looks.MINI_HEIGHT) * 0.2f);
             case Looks.DOCK -> Math.max(v, 12);
             default -> v;
@@ -827,7 +876,7 @@ public final class LookUi {
     public static Shape miniShape(Shape shape) {
         Restyle.read();
         if (classic) return shape;
-        return switch (look.i(Looks.MINI_SHAPE)) {
+        return switch (miniForm()) {
             case Looks.PILL -> PILL;
             case Looks.DOCK -> RectangleShapeKt.getRectangleShape();
             default -> shape;
@@ -840,7 +889,7 @@ public final class LookUi {
      */
     public static float miniCornerPx(float w, float h, float density) {
         if (classic) return Math.min(h / 2f, 10f * density);
-        return switch (look.i(Looks.MINI_SHAPE)) {
+        return switch (miniForm()) {
             case Looks.PILL -> pillCorner(Math.min(w, h), density);
             case Looks.DOCK -> 0;
             default -> Math.min(h / 2f, 10f * look.f(Looks.CORNERS) * density);
@@ -874,7 +923,7 @@ public final class LookUi {
             float height = ComposeDraw.height(s);
             float radius = miniCornerPx(width, height, density);
             int material = look.i(Looks.MINI_MATERIAL);
-            boolean docked = look.i(Looks.MINI_SHAPE) == Looks.DOCK;
+            boolean docked = miniForm() == Looks.DOCK;
             prepare(miniX, miniY, material);
             BOX.set(0, 0, width, height);
             int shadow = miniShadow(miniOverTabs);

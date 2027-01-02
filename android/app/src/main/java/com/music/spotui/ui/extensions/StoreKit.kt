@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.music.spotui.extensions.ExtensionFeature
 import com.music.spotui.extensions.ExtensionListing
 import com.music.spotui.extensions.ExtensionPhase
+import com.music.spotui.extensions.VerifiedQuality
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.alongText
 import com.music.spotui.ui.components.shrinkingFrom
@@ -532,7 +533,7 @@ internal fun StorePill(
 
 /** A small green "Lossless" badge with a waveform, for extensions that return lossless audio. */
 @Composable
-internal fun LosslessBadge(modifier: Modifier = Modifier, onDark: Boolean = true) {
+internal fun LosslessBadge(modifier: Modifier = Modifier, onDark: Boolean = true, quality: String = "Lossless") {
     Row(
         modifier
             .clip(CircleShape)
@@ -542,7 +543,7 @@ internal fun LosslessBadge(modifier: Modifier = Modifier, onDark: Boolean = true
     ) {
         StoreIcon(StoreGlyph.Lossless, StorePalette.Accent, size = 12.dp)
         Spacer(Modifier.width(4.dp))
-        StoreText(Lang.t("Lossless"), 11.sp, color = StorePalette.Accent, weight = FontWeight.SemiBold)
+        StoreText(Lang.t(quality), 11.sp, color = StorePalette.Accent, weight = FontWeight.SemiBold)
     }
 }
 
@@ -653,7 +654,7 @@ internal fun StoreListingTag(listing: ExtensionListing) {
         listing.phase is ExtensionPhase.UpdateAvailable -> StoreTag(Lang.t("Update ready"), StoreGlyph.Download, ink = StorePalette.Accent)
         listing.phase !is ExtensionPhase.NotInstalled && listing.phase !is ExtensionPhase.Installing ->
             StoreTag(Lang.t("Installed"), StoreGlyph.Check)
-        listing.lossless -> LosslessBadge()
+        betterThanHigh(listing) != null -> LosslessBadge(quality = betterThanHigh(listing)!!)
         else -> formatExtensionSize(listing.sizeBytes)?.let { StoreTag(it, null) }
     }
 }
@@ -693,14 +694,14 @@ internal fun StoreListRow(
         Column(Modifier.weight(1f)) {
             StoreText(listing.name, 16.sp, weight = FontWeight.Medium)
             StoreText(
-                detail ?: listOfNotNull(listing.publisherName, categoryOf(listing)).joinToString(" · "),
+                detail ?: listOfNotNull(listing.publisherName, categoryOf(listing).takeIf { betterThanHigh(listing) == null }).joinToString(" · "),
                 13.sp,
                 color = StorePalette.TextSecondary,
                 modifier = Modifier.padding(top = 2.dp),
             )
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (listing.lossless) {
-                    LosslessBadge()
+                betterThanHigh(listing)?.let {
+                    LosslessBadge(quality = it)
                     Spacer(Modifier.width(6.dp))
                 }
                 val size = formatExtensionSize(listing.sizeBytes)
@@ -727,14 +728,14 @@ internal fun StoreListRow(
     }
 }
 
-/** A short category name for [listing], from the catalog or from what it adds. */
+/** The highest quality of [listing] when it is worth a badge: Lossless or better. */
+internal fun betterThanHigh(listing: ExtensionListing): String? = VerifiedQuality.highest(listing)?.takeIf { it != "High" }
+
+/** What [listing] is in a word or two: the highest quality of a music source, else its category. */
 internal fun categoryOf(listing: ExtensionListing): String? {
+    VerifiedQuality.highest(listing)?.let { return Lang.t(it) }
     listing.category?.takeIf { it.isNotBlank() }?.let { return Lang.t(it.replaceFirstChar { c -> c.uppercase() }) }
     return when {
-        listing.lossless -> Lang.t("Lossless audio")
-        ExtensionFeature.Play in listing.features && ExtensionFeature.Download in listing.features -> Lang.t("Music source")
-        ExtensionFeature.Play in listing.features -> Lang.t("Music source")
-        ExtensionFeature.Download in listing.features -> Lang.t("Downloads")
         ExtensionFeature.Lyrics in listing.features -> Lang.t("Lyrics")
         ExtensionFeature.Look in listing.features -> Lang.t("Look")
         ExtensionFeature.Blocks in listing.features -> Lang.t("Blocks")

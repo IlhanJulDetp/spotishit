@@ -123,6 +123,7 @@ internal fun StoreInstalled(
                         when (issue.fix) {
                             ExtensionIssues.Fix.SIGN_IN, ExtensionIssues.Fix.RUN_CHECK ->
                                 if (!store.startSignIn(listing.id)) onOpenDetail(listing.id)
+                            ExtensionIssues.Fix.REMOVE -> dialogs.removeTarget = listing
                             else -> onOpenDetail(listing.id)
                         }
                     },
@@ -226,6 +227,14 @@ private fun InstalledTile(
                     size = 50.dp, id = listing.id, modifier = Modifier.alpha(if (lit) 1f else 0.55f),
                 )
                 Spacer(Modifier.weight(1f))
+                // It served the last song it was asked for.
+                val works = listing.enabled && SpotishitPlugins.host?.dispatcher?.sourceTimings?.worksNow(listing.id) == true
+                if (works) {
+                    StoreIcon(
+                        StoreGlyph.Check, StorePalette.Accent, size = 18.dp,
+                        modifier = Modifier.padding(end = 10.dp).semantics { contentDescription = Lang.t("Working") },
+                    )
+                }
                 if (phase is ExtensionPhase.Installing || phase is ExtensionPhase.Updating) {
                     StoreActionButton(listing, {}, {}, onOpen)
                 } else {

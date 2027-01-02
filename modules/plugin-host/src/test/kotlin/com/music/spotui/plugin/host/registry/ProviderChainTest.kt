@@ -142,10 +142,31 @@ class ProviderChainTest {
             listOf(mo, direct, yt, "plugin.other"),
             ids(registry.getOrderedProviders(ProviderCapability.STREAM, PluginContract.Quality.HIRES)),
         )
+        // Dolby Atmos: only a source that has it, then the order of Lossless.
         assertEquals(
-            listOf(mo, direct, yt, "plugin.other"),
+            emptyList<String>(),
             ids(registry.getOrderedProviders(ProviderCapability.STREAM, PluginContract.Quality.ATMOS)),
         )
+        ProviderDefaults.verified = { id, tier -> id == "plugin.other" && tier == PluginContract.Quality.ATMOS }
+        try {
+            assertEquals(listOf("plugin.other", mo, direct, yt), ids(registry.streamOrder(PluginContract.Quality.ATMOS)))
+        } finally {
+            ProviderDefaults.verified = { _, _ -> false }
+        }
+    }
+
+    @Test
+    fun aDeclarationAloneDoesNotListASourceAsLossless() {
+        assertTrue(ProviderDefaults.returnsLossless("plugin.new", declared = true))
+        assertFalse(ProviderDefaults.listedLossless("plugin.new"))
+        assertTrue(ProviderDefaults.listedLossless(ProviderDefaults.MONOCHROME_ID))
+        ProviderDefaults.verified = { id, _ -> id == "plugin.new" }
+        try {
+            assertTrue(ProviderDefaults.listedLossless("plugin.new"))
+            assertTrue(ProviderDefaults.returnsLossless("plugin.new", declared = false))
+        } finally {
+            ProviderDefaults.verified = { _, _ -> false }
+        }
     }
 
     @Test
@@ -261,7 +282,6 @@ class ProviderChainTest {
             PluginContract.Quality.HIGH,
             PluginContract.Quality.LOSSLESS,
             PluginContract.Quality.HIRES,
-            PluginContract.Quality.ATMOS,
         )) {
             assertEquals(listOf(ProviderDefaults.DIRECT_ID), ids(registry.getOrderedProviders(ProviderCapability.STREAM, tier)))
             assertEquals(listOf(ProviderDefaults.DIRECT_ID), ids(registry.getOrderedProviders(ProviderCapability.DOWNLOAD, tier)))
@@ -347,10 +367,10 @@ class ProviderChainTest {
         )
         try {
             val resolved = harness.dispatcher.resolvePlayback(
-                TrackDescriptor("t1", preferredQuality = PluginContract.Quality.ATMOS),
+                TrackDescriptor("t1", preferredQuality = PluginContract.Quality.HIRES),
             ).getOrNull()
             assertEquals("https://example.invalid/lossless", resolved?.streamResult?.streamUrl)
-            assertEquals(listOf(PluginContract.Quality.ATMOS, PluginContract.Quality.LOSSLESS), seen)
+            assertEquals(listOf(PluginContract.Quality.HIRES, PluginContract.Quality.LOSSLESS), seen)
         } finally {
             harness.close()
         }

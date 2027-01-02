@@ -68,6 +68,9 @@ class AlbumViewModel @Inject constructor(
 
     fun updateQueue(songs: List<SongsModel>) = currentSongState.replaceQueueByUser(songs, list = list).also { named(songs) }
 
+    /** Whether the music plays from this album; see [CurrentSongState.playsFrom]. */
+    fun playsFrom(songs: List<SongsModel>): Boolean = currentSongState.playsFrom(songs, list = list)
+
     /** Keeps the queue when it plays from [songs] already; see [CurrentSongState.continueList]. */
     fun continueList(songs: List<SongsModel>) = currentSongState.continueList(songs, list = list).also { named(songs) }
 

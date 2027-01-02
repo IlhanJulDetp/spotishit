@@ -110,8 +110,7 @@ internal class PrefetchOffers(
         if (!conditions.canDispatchPrefetch(urgent)) return null
 
         val tier = tracks.first().preferredQuality
-        val candidates = registry.getOrderedProviders(
-            capability = ProviderCapability.STREAM,
+        val candidates = registry.streamOrder(
             qualityTier = tier,
             networkType = conditions.networkType,
             pinnedProviderId = pinnedProviderId,

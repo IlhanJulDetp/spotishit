@@ -22,6 +22,8 @@ import com.music.spotui.local.PlaylistFiles
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.api.v1.TrackDescriptor
+import com.music.spotui.extensions.LosslessSources
+import com.music.spotui.extensions.SourceRules
 import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.BuiltInProvider
@@ -282,7 +284,7 @@ object PluginRoutes {
         val large = if (tier != PluginContract.Quality.DATA_SAVER) emptySet() else
             candidates.filterNot(host.registry::servesSmallVersions).mapTo(HashSet()) { it.id }
         // The saved order alone can name Direct before a lossless source that a tap asks first.
-        val playOrder = host.registry.getOrderedProviders(ProviderCapability.STREAM, tier, includeCoolingDown = true).map { it.id }
+        val playOrder = host.registry.streamOrder(tier, includeCoolingDown = true).map { it.id }
         val rank = (playOrder + host.orderingStore.getPreferredOrder(ProviderCapability.STREAM, tier).orEmpty().filterNot { it in unasked })
             .distinct().withIndex().associate { it.value to it.index }
         return rows.values.sortedWith(
@@ -304,8 +306,15 @@ object PluginRoutes {
         StreamQuality.LOSSLESS -> PluginContract.Quality.LOSSLESS
     }
 
-    /** The playback tier for the current network, from the Media quality setting. */
-    fun playbackTier(context: Context): String = tierFor(currentStreamingQuality(context))
+    /**
+     * The playback tier for the current network, from the Media quality setting. At Lossless it is
+     * Dolby Atmos while the listener wants that and an installed source has it.
+     */
+    fun playbackTier(context: Context): String {
+        val tier = tierFor(currentStreamingQuality(context))
+        val atmos = tier == PluginContract.Quality.LOSSLESS && SourceRules.atmos(context) && LosslessSources.anyAtmos()
+        return if (atmos) PluginContract.Quality.ATMOS else tier
+    }
 
     /** The download tier, from the Download quality setting. */
     fun downloadTier(context: Context): String = tierFor(getDownloadQuality(context))

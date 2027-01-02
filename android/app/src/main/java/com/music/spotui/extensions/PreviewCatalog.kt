@@ -87,5 +87,5 @@ private fun previewEntry(
     publisherName = CatalogIndex.OFFICIAL_PUBLISHER_NAME,
     publisherKind = ExtensionPublisherKind.Official,
     hostAccounts = hostAccounts,
-    lossless = ProviderDefaults.returnsLossless(id),
+    lossless = ProviderDefaults.listedLossless(id),
 )

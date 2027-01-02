@@ -31,8 +31,8 @@ import kotlinx.coroutines.flow.flow
 /** Songs asked for in one playlist page request. */
 private const val PAGE = 100
 
-/** Playlist page requests sent together when a whole playlist is read. */
-private const val PAGES_AT_ONCE = 5
+/** Page requests sent together when a whole playlist or all Liked Songs are read. */
+internal const val PAGES_AT_ONCE = 5
 
 /**
  * The songs of a playlist: the stored copy first, then the whole list when it may have changed. A
@@ -65,7 +65,9 @@ internal fun playlistSongs(context: Context, playlistId: String): Flow<Response<
     if (cached != null) {
         Log.i("SpotishitCache", "playlistSongs($playlistId) full read: items=${cached.size} probe=$canProbe outdated=$outdated noDuration=${cached.count { it.durationMs <= 0 && it.spotifyTrackId.isNotBlank() }}")
     }
-    val load = PlaylistLoad(account, playlistId, cached)
+    val whole = cached != null &&
+        (HomeCache.isComplete(StoredTrackList.Playlist(playlistId).id, cached) || catalog.isPlaylistComplete(account.key, playlistId))
+    val load = PlaylistLoad(account, playlistId, cached, growing = !whole)
     try {
         load.run(this)
     } finally {
@@ -96,11 +98,15 @@ private suspend fun mayHaveChanged(account: AccountRequest, playlistId: String, 
 private val SpotifyPaging<SpotifyPlaylistTrack>.signature: String
     get() = items.firstOrNull().let { head -> "$total:${head?.track?.id.orEmpty()}:${head?.addedAt.orEmpty()}:${revisionId.orEmpty()}" }
 
-/** One read of a whole playlist. The rows that have arrived are shown when no copy of it is stored ([cached]). */
+/**
+ * One read of a whole playlist. While it is [growing], because the stored copy ([cached]) is missing
+ * or not the whole list, the rows that have arrived are shown as soon as there are more of them.
+ */
 private class PlaylistLoad(
     private val account: AccountRequest,
     private val playlistId: String,
     private val cached: List<SongsModel>?,
+    private val growing: Boolean,
 ) {
     private val context = account.context
     private val load = TrackListLoad(account, StoredTrackList.Playlist(playlistId))
@@ -142,7 +148,7 @@ private class PlaylistLoad(
         var listed = false
         try {
             while (offset < first.total) {
-                if (cached == null && !showLoaded()) return false
+                if (growing && !showLoaded()) return false
                 if (offset == 0 || NetworkNotice.isPoorOrOffline(context)) return false
                 // The next pages are requested together, a few at a time, and added in order.
                 // Reading stops at the first page that fails or comes back empty; after a short
@@ -160,7 +166,7 @@ private class PlaylistLoad(
         } finally {
             // Loading stopped early (no connection, a failed page, or the screen was left): keep
             // every row loaded so far for offline use.
-            if (!listed && cached == null && songs.size > load.savedRows && account.isCurrent()) load.savePartial(songs.toList())
+            if (!listed && growing && songs.size > load.savedRows && account.isCurrent()) load.savePartial(songs.toList())
         }
     }
 

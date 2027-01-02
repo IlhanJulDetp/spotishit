@@ -785,8 +785,8 @@ class RegistryAndDispatcherTest {
 
     @Test
     fun accountSuspendedAutoDisablesAndQualityUnavailableFallsBackToLossless() = runBlocking {
-        val suspendedPlugin = TestPluginFixtures.discoveredPlugin("plugin.susp", displayName = "Suspended")
-        val atmosPlugin = TestPluginFixtures.discoveredPlugin("plugin.atmos", displayName = "AtmosSource")
+        val suspendedPlugin = TestPluginFixtures.discoveredPlugin("plugin.susp", displayName = "Suspended").copy(declaresAtmos = true)
+        val atmosPlugin = TestPluginFixtures.discoveredPlugin("plugin.atmos", displayName = "AtmosSource").copy(declaresAtmos = true)
 
         val catalog = PluginCatalog(FakePluginDiscoverySource(listOf(suspendedPlugin, atmosPlugin))).apply { refresh() }
         val trustStore = PluginTrustStore(InMemoryPluginTrustStorage()).apply {

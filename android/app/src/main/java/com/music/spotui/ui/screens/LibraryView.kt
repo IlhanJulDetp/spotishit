@@ -35,6 +35,7 @@ import com.music.spotui.desk.DeskOrder
 import com.music.spotui.podcast.Podcasts
 import com.music.spotui.podcast.ShowDates
 import com.music.spotui.podcast.ShowInfo
+import com.music.spotui.ui.immersive.immersive
 import kotlinx.coroutines.flow.drop
 
 /**
@@ -51,10 +52,14 @@ internal class LibraryView(
     ownerName: MutableState<String>,
     sortName: MutableState<String>,
     podcastSortName: MutableState<String>,
+    everything: MutableState<Boolean>,
 ) {
     var searchActive by searchActive
     var query by query
     var sortSheetOpen by sortSheetOpen
+
+    /** Whether the Immersive structure lists every entry instead of showing its front. */
+    var everything by everything
     private var filterName by filterName
     private var ownerName by ownerName
     private var sortName by sortName
@@ -75,6 +80,15 @@ internal class LibraryView(
 
     val editing: Boolean get() = draftOrder != null
 
+    /** Whether the front of the Immersive structure is shown, which leads to all lists. */
+    val front: Boolean get() = immersive && !everything && filter == LibraryFilter.ALL && !searchActive && query.isBlank() && !editing
+
+    /** Goes back to that front. */
+    fun toFront() {
+        everything = false
+        clearFilter()
+    }
+
     /** The keys the entries are put in the order of; empty for the order they come in. */
     val order: List<String>
         get() = draftOrder ?: if (sortOrder == LibrarySortOrder.CUSTOM) customOrder else emptyList()
@@ -89,7 +103,7 @@ internal class LibraryView(
 
     private fun showFilter(chosen: LibraryFilter) {
         filterName = chosen.name
-        setLibraryPlaylistFilterActive(context, chosen == LibraryFilter.PLAYLISTS)
+        if (!immersive) setLibraryPlaylistFilterActive(context, chosen == LibraryFilter.PLAYLISTS)
         ownerName = PlaylistOwnerFilter.ALL.name
     }
 
@@ -163,7 +177,7 @@ internal class LibraryView(
 }
 
 /** The filter the Library opens with. */
-private fun firstFilter(context: Context) = if (isLibraryPlaylistFilterActive(context)) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
+private fun firstFilter(context: Context) = if (!immersive && isLibraryPlaylistFilterActive(context)) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
 
 /** The choices of the Library page; those that are not settings survive the page being left as well. */
 @Composable
@@ -177,7 +191,8 @@ internal fun rememberLibraryView(context: Context): LibraryView {
     val ownerName = rememberSaveable { mutableStateOf(PlaylistOwnerFilter.ALL.name) }
     val sortName = rememberSaveable { mutableStateOf(getLibrarySortOrder(context)) }
     val podcastSortName = rememberSaveable { mutableStateOf(getPodcastSortOrder(context)) }
-    val view = remember { LibraryView(context, searchActive, query, sortSheetOpen, filterName, ownerName, sortName, podcastSortName) }
+    val everything = rememberSaveable { mutableStateOf(false) }
+    val view = remember { LibraryView(context, searchActive, query, sortSheetOpen, filterName, ownerName, sortName, podcastSortName, everything) }
     LaunchedEffect(view) { DeskOrder.taken.drop(1).collect { view.readOrder() } }
     return view
 }

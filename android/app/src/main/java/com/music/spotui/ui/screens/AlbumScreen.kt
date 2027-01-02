@@ -85,6 +85,9 @@ import com.music.spotui.ui.components.artworkSkeleton
 import com.music.spotui.ui.components.rememberDownloadedTrackIds
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIdsState
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.ImmersiveListHead
+import com.music.spotui.ui.immersive.behindGlass
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroTextPrimary
@@ -178,6 +181,8 @@ fun SumUpAlbumScreen(
     var sorting by rememberSaveable { mutableStateOf(false) }
     val named = remember(songs) { PlaybackTransitionGuard.withoutBlankRows(songs) }
     val rows = rememberSorted(named, sort) ?: named
+    // A song keeps its place on the album when the list is sorted or searched.
+    val numbers = remember(named) { named.withIndex().associate { (place, song) -> song.id to place + 1 } }
     val skipUnavailable = remember(context) { PlaybackTransitionGuard.refresh(context) }
     if (sorting) {
         PlaylistSortSheet(
@@ -225,7 +230,7 @@ fun SumUpAlbumScreen(
     // Only the play controls read it, so the page itself does not run again when playback starts or pauses.
     val playing = remember(rows) {
         derivedStateOf {
-            rows.any { PlaybackTransitionGuard.isCurrent(it, albumViewModel.currentSongId.value) } && albumViewModel.currentSongPlayingState.value
+            albumViewModel.currentSongPlayingState.value && albumViewModel.playsFrom(rows)
         }
     }
     val listState = PlaybackPlaylistTop.rememberListState(sortId)
@@ -250,7 +255,7 @@ fun SumUpAlbumScreen(
 
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
-                modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+                modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
                 state = listState,
                 contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
             ) {
@@ -279,7 +284,7 @@ fun SumUpAlbumScreen(
                 }
                 if (list.songs.isEmpty() && query.value.isNotBlank()) noMatches(query.value, key = "no-album-results")
                 items(count = list.songs.size, key = { index -> list.keys[index] }) { index ->
-                    AlbumSongRow(index, list, savedIds, offlineUnavailable, hidden, selection, albumViewModel, actions, menuSong)
+                    AlbumSongRow(index, numbers[list.songs[index].id] ?: (index + 1), list, savedIds, offlineUnavailable, hidden, selection, albumViewModel, actions, menuSong)
                 }
                 if (rows.isNotEmpty() && query.value.isBlank()) albumEnd(album, actions)
             }
@@ -370,6 +375,7 @@ private fun AlbumControls(
 @Composable
 private fun LazyItemScope.AlbumSongRow(
     index: Int,
+    number: Int,
     list: FilteredRows,
     savedIds: Set<Int>?,
     offlineUnavailable: State<Set<Int>>,
@@ -388,6 +394,8 @@ private fun LazyItemScope.AlbumSongRow(
             playing = model.currentSongPlayingState.value,
             showSavedIn = true,
             showCover = false,
+            number = number,
+            credit = actions.album.artistLine,
             isDownloaded = savedIds?.contains(song.id) == true,
             offlineUnavailable = song.id in offlineUnavailable.value,
             hidden = song.spotifyTrackId in hidden,
@@ -440,20 +448,20 @@ internal fun AlbumHeader(
         modifier = PlaybackPlaylistUi.hero(Modifier.acrossPage(toEdge = true).fillMaxWidth().themedBackground(AppBackground), palette)
             .collapseHeader(collapse),
     ) {
+        if (immersive) return@Column ImmersiveListHead(
+            title, collapse, palette,
+            cover = { PageCover(coverUri, it) },
+            credit = remember(artists) { artists.joinToString(" • ") { it.name } },
+            onCredit = onArtists,
+            facts = facts,
+            controls = controls,
+        )
         Box(Modifier.fillMaxWidth()) {
             PlaylistAmbience(palette = palette)
             Column(Modifier.fillMaxWidth().insidePage(toEdge = true).statusBarsPadding()) {
                 Spacer(Modifier.height(23.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    GlideImage(
-                        model = coverUri,
-                        contentDescription = null,
-                        modifier = Modifier.size(PLAYLIST_COVER).collapsingCover(collapse).clip(LookUi.round(4f)),
-                        contentScale = ContentScale.Crop,
-                        loading = placeholder(artworkSkeleton()),
-                        failure = placeholder(ArtworkSkeleton.failed),
-                        requestBuilderTransform = remember(coverUri) { LeanArtwork.forPage(coverUri) },
-                    )
+                    PageCover(coverUri, Modifier.size(PLAYLIST_COVER).collapsingCover(collapse).clip(LookUi.round(4f)))
                 }
                 Text(
                     text = Lang.name(title),

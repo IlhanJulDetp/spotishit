@@ -176,6 +176,23 @@ Files: android/app/src/main/java/com/music/spotui/ui/screens/NowLyricStrip.kt,
 android/app/src/main/java/com/music/spotui/ui/viewmodel/PlayerViewModel.kt (goToSongRadio)
 Licensed under GPL-3.0.
 
+Also followed: the layout of the immersive player of Revera and BitChord, for the Immersive look of Now Playing, with
+the lyrics and the queue in the place of the cover and controls that leave after a moment. The drawing code is
+Spotishit's own.
+Files: android/app/src/main/java/com/music/spotui/vibes/PlayerLook.kt,
+android/app/src/main/java/com/music/spotui/ui/screens/PlayerFillingCover.kt, PlayerPanels.kt, PlayerVolume.kt
+
+Also adapted (port source cc81ec81f5bca181ba800322de790d8270f2ca4d): the arrangement and the sizes of the immersive pages in
+base/app/.../ui/immersive, which Revera has from Myspoti (https://github.com/kota-zo/myspoti), GPL-3.0, and which the
+pages of BitChord resemble: the floating tabs with a round Search and the capsule of the mini player, which go into one
+line while a page scrolls (shell/ImmersiveTabBar.kt, FloatingTabBar.kt, player/ImmersiveMiniPlayer.kt), the heads and
+buttons of albums, playlists and artists, the list of places and the grid of covers of the library, the title of Home
+with its larger first cards, and the tiles of Search in two tones of their colour (screens/*.kt, ImmersiveTheme.kt).
+Changes: the drawing code is written for Spotishit's own glass, themes, view models, menus and settings; the parts that
+both structures of the app share stay in its existing screens.
+Files: android/app/src/main/java/com/music/spotui/ui/immersive/*.kt
+Licensed under GPL-3.0.
+
 Also followed (port source cc81ec81f5bca181ba800322de790d8270f2ca4d): the Orpheon extension API as Revera and
 Myspoti run it, so that extensions written for them run in Spotishit unchanged: the members of the `myspoti`
 object in base/extensions/.../prelude.js (http.all, sources.race, spotify.<area>.<method>, ui.refresh,

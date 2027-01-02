@@ -34,6 +34,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /*
  * Saved-download bookkeeping. Files are written by the download engines into the app's
@@ -71,17 +72,21 @@ private fun downloadsDir(context: Context): File = File(context.filesDir, DOWNLO
 
 /**
  * The process-wide index for the downloads directory. The first call loads the index,
- * migrates entries from the legacy preferences and removes leftover temporary files.
+ * migrates entries from the legacy preferences and removes leftover temporary files. Whether the
+ * files are still there is looked at afterwards, because a tap on a song waits for this list.
  */
 private fun index(context: Context): DownloadIndex {
     MusicFolder.init(context)
     cachedIndex?.let { return it }
     synchronized(cacheLock) {
         cachedIndex?.let { return it }
-        val created = DownloadIndex(downloadsDir(context), listOf(EpisodeDownloads.folder(context)))
+        val created = DownloadIndex(downloadsDir(context), listOf(EpisodeDownloads.folder(context)), checked = false)
         migrateLegacyDownloads(context, created)
         created.sweep()
         cachedIndex = created
+        thread(name = "spotishit-download-check", isDaemon = true) {
+            if (created.dropUnusable()) bumpRecognitionRevision()
+        }
         return created
     }
 }

@@ -56,6 +56,7 @@ internal object DeskSetup {
     private val tellMoved = Runnable { tellMoved() }
 
     private val onIcon = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> DeskLink.setupChanged() }
+    private val onDj = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> DeskLink.setupChanged() }
     private val onColours = SharedPreferences.OnSharedPreferenceChangeListener { _, name -> if (name == SAVED_COLOURS) DeskLink.setupChanged() }
     private val onLyrics = SharedPreferences.OnSharedPreferenceChangeListener { _, name ->
         if (name != null && name.startsWith(StudioPrefs.PREFIX) && name.removePrefix(StudioPrefs.PREFIX) in LYRICS_KEYS) DeskLink.setupChanged()
@@ -146,6 +147,7 @@ internal object DeskSetup {
                 // Opened this way, settings of an earlier version are converted before anyone listens.
                 StudioPrefs.prefs(context) to onLyrics,
                 LyricsTrackOffsets.store(context) to onOffset,
+                DeskDj.store(context) to onDj,
             )
             watched.forEach { (store, listener) -> store.registerOnSharedPreferenceChangeListener(listener) }
         }

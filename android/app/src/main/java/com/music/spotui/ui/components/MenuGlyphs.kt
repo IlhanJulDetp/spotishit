@@ -377,6 +377,31 @@ object MenuGlyphs {
         )
     }
 
+    /** Lyrics: a speech bubble with two quotation marks. */
+    val Lyrics: ImageVector by lazy {
+        glyph(
+            "Lyrics",
+            line("M5.5 3.5H18.5A3 3 0 0 1 21.5 6.5V14.5A3 3 0 0 1 18.5 17.5H12L7.5 21V17.5H5.5A3 3 0 0 1 2.5 14.5V6.5A3 3 0 0 1 5.5 3.5Z"),
+            line("M9.6 8.2V10.4L8.4 12.4M15.6 8.2V10.4L14.4 12.4"),
+        )
+    }
+
+    private const val HEART = "M12 20.5C5.8 16.2 2.5 12.7 2.5 8.9C2.5 6.1 4.6 4 7.2 4C9.2 4 11 5.1 12 6.9C13 5.1 14.8 4 16.8 4C19.4 4 21.5 6.1 21.5 8.9C21.5 12.7 18.2 16.2 12 20.5Z"
+    private const val STAR = "M12 2.8L14.8 8.7L21.3 9.5L16.5 14L17.8 20.4L12 17.2L6.2 20.4L7.5 14L2.7 9.5L9.2 8.7Z"
+
+    /** The save button as a heart and as a star, each as an outline and filled for a saved song. */
+    val Heart: ImageVector by lazy { glyph("Heart", line(HEART)) }
+    val HeartFilled: ImageVector by lazy { glyph("HeartFilled", solid(HEART), line(HEART)) }
+    val Star: ImageVector by lazy { glyph("Star", line(STAR)) }
+    val StarFilled: ImageVector by lazy { glyph("StarFilled", solid(STAR), line(STAR)) }
+
+    /** The two ends of a volume slider: a speaker, and one with sound coming from it. */
+    private const val SPEAKER = "M4 9.5H7.5L12.5 5V19L7.5 14.5H4Z"
+    val SpeakerLow: ImageVector by lazy { glyph("SpeakerLow", solid(SPEAKER), line(SPEAKER)) }
+    val SpeakerHigh: ImageVector by lazy {
+        glyph("SpeakerHigh", solid(SPEAKER), line(SPEAKER), line("M15.6 9.2A4 4 0 0 1 15.6 14.8M18.3 6.4A8 8 0 0 1 18.3 17.6"))
+    }
+
     /** The sleep timer: a stopwatch. */
     val Timer: ImageVector by lazy {
         glyph(

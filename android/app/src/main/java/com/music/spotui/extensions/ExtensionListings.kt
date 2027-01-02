@@ -25,6 +25,7 @@ import com.music.spotui.plugin.host.discovery.CompatibilityResult
 import com.music.spotui.plugin.host.discovery.DiscoveredPlugin
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.plugin.host.trust.PluginApprovalState
+import com.music.spotui.plugins.SpotishitPlugins
 
 /**
  * The rows of the Extensions screens: the installed extensions, everything that can be installed, and
@@ -88,9 +89,7 @@ internal class ExtensionListings(
         return ExtensionsState(
             installed = (bundleListings + scriptListings + apkListings.filter { it.enabled }).withStars(),
             discover = discover.withStars(),
-            found = finder?.found.orEmpty()
-                .filter { it.id !in listed && catalog?.revoked?.ids?.contains(it.id) != true }
-                .map { installed[it.id] ?: ofFound(it) }
+            found = foundListings(finder?.found.orEmpty().filter { it.id !in listed && catalog?.revoked?.ids?.contains(it.id) != true }, installed)
                 .withStars(),
             advanced = apkListings,
         )
@@ -182,7 +181,7 @@ internal class ExtensionListings(
             hostAccounts = entry.hostAccounts.ifEmpty { preview?.hostAccounts.orEmpty() },
             origin = entry.origin,
             category = entry.category,
-            lossless = ProviderDefaults.returnsLossless(entry.id, entry.lossless),
+            lossless = ProviderDefaults.listedLossless(entry.id),
             setup = ExtensionSetups.resolve(entry.id, null, entry.setup),
         )
     }
@@ -229,7 +228,7 @@ internal class ExtensionListings(
             hasSettings = plugin.hasCapability(PluginContract.Capability.CAP_SETTINGS_SCHEMA),
             publisherName = publisherName,
             publisherKind = ExtensionPublisherKind.Unverified,
-            lossless = ProviderDefaults.returnsLossless(plugin.pluginId, plugin.declaresLossless),
+            lossless = ProviderDefaults.listedLossless(plugin.pluginId),
         )
     }
 
@@ -251,6 +250,7 @@ internal class ExtensionListings(
             enabled = enabled,
             statusText = problem ?: if (enabled) "Ready" else "Off",
             hasSettings = pkg.manifest.settings.isNotEmpty(),
+            keepsFailing = SpotishitPlugins.host?.dispatcher?.sourceTimings?.keepsFailing(providerId) == true,
             // Only packages from the signed catalog have been reviewed; one installed from an
             // address is shown as unverified.
             publisherKind = if (OrpheonRuntime.installedFromCatalog(pkg)) {
@@ -261,6 +261,19 @@ internal class ExtensionListings(
             origin = PackageOrigin.of(pkg)?.repository?.page ?: entry?.origin ?: "Orpheon extension (${pkg.manifest.id})",
         )
     }
+
+    /**
+     * The rows of [found]. Of several extensions with the same id only one can be installed; that one,
+     * or else the first, has the row with the id, and the others get rows that name their repository too.
+     */
+    private fun foundListings(found: List<FoundExtension>, installed: Map<String, ExtensionListing>): List<ExtensionListing> =
+        found.groupBy { it.id }.flatMap { (id, sameId) ->
+            val present = installed[id]
+            val first = sameId.firstOrNull { it.repository.page.equals(present?.origin, ignoreCase = true) } ?: sameId.first()
+            sameId.map {
+                if (it === first) present ?: ofFound(it) else ofFound(it).copy(id = id + SAME_ID_MARK + it.repository.path)
+            }
+        }
 
     private fun ofFound(extension: FoundExtension): ExtensionListing =
         ofManifest(extension.manifest, extension.repository.owner).copy(
@@ -299,7 +312,7 @@ internal class ExtensionListings(
             publisherName = publisher,
             publisherKind = ExtensionPublisherKind.Unverified,
             installs = installs(providerId, 0L),
-            lossless = ProviderDefaults.returnsLossless(providerId),
+            lossless = ProviderDefaults.listedLossless(providerId),
         )
     }
 

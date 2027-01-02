@@ -41,6 +41,8 @@ internal class FoundExtension(
     val tag: String?,
     val updatedAt: String,
     val stars: Int,
+    /** Whether the repository is a copy of somebody else's. */
+    val fork: Boolean,
     val manifestText: String,
     val manifest: OrpheonManifest,
 ) {
@@ -50,6 +52,9 @@ internal class FoundExtension(
     val bannerUrl: String? get() = manifest.banner?.let { repository.file(tag, it) }
 }
 
+/** Stands between the id of an extension and its repository where several extensions have the same id. */
+internal const val SAME_ID_MARK = "@"
+
 /** Whether this version wants to do more, or to reach more addresses, than [earlier] was installed with. */
 internal fun OrpheonManifest.asksMoreThan(earlier: OrpheonManifest): Boolean =
     actions.any { !earlier.hasAction(it.name) } || !earlier.networkHosts.containsAll(networkHosts)
@@ -57,12 +62,13 @@ internal fun OrpheonManifest.asksMoreThan(earlier: OrpheonManifest): Boolean =
 /**
  * The extensions of other developers. Every public repository on GitHub, GitLab and Codeberg with the
  * topic `myspoti-extension` is offered, as in the stores of Orpheon, Myspoti and Revera, so a developer
- * needs to announce an extension nowhere else. The same data tells whether an installed one has a newer
- * version in the repository it came from.
+ * needs to announce an extension nowhere else. On GitHub, repositories without the topic count as well
+ * when their name or description calls them an extension for one of these apps. The same data tells
+ * whether an installed one has a newer version in the repository it came from.
  *
- * Each host is searched with one request; the manifests are read from the files of the repositories.
- * What was found is kept in [kept] and searched again after six hours at the earliest. A host that does
- * not answer leaves its extensions as they were.
+ * The manifests are read from the files of the repositories. What was found is kept in [kept] and
+ * searched again after a few minutes at the earliest; until six hours have passed, only repositories
+ * that changed are read again. A search without an answer leaves the extensions of its host as they were.
  */
 internal class ExtensionFinder(
     private val kept: File,
@@ -76,12 +82,21 @@ internal class ExtensionFinder(
     @Volatile
     private var all: List<FoundExtension> = emptyList()
 
-    /** What the store offers: each id once, from the repository with most stars. */
-    val found: List<FoundExtension> get() = all.distinctBy { it.id }
+    /**
+     * What the store offers: each extension once, from the repository with most stars. Different ones
+     * can have the same id, which developers took over from a template.
+     */
+    val found: List<FoundExtension> get() = all.distinctBy { it.id to it.manifest.name.lowercase() }
 
     /** The ids that the list kept for all these stores takes out. */
     private var blocked: Set<String> = emptySet()
     private var searchedAtMs = 0L
+
+    /** When every repository was read, whether or not it had changed. */
+    private var readAtMs = 0L
+
+    /** The repositories that hold no extension, with the time of the change up to which that is known. */
+    private val empty = ConcurrentHashMap<ExtensionRepository, String>()
 
     /** By the page of a repository: how often its packages were downloaded, and when that was read. */
     private val downloads = ConcurrentHashMap<String, Pair<Long, Long>>()
@@ -103,13 +118,18 @@ internal class ExtensionFinder(
             if (!everything && origins.isEmpty()) return@withContext
             val before = all
             val candidates = LinkedHashMap<ExtensionRepository, Candidate>()
+            val readAll = everything && abs(clockMs() - readAtMs) >= READ_AGAIN_MS
             if (everything) {
-                val answers = coroutineScope { Host.entries.map { host -> async { host to attempt { search(host) } } }.awaitAll() }
-                for ((host, answer) in answers) {
-                    val ofHost = answer ?: before.filter { it.repository.host == host }.map { it.candidate() }
-                    ofHost.forEach { candidates[it.origin.repository] = it }
+                val answers = coroutineScope {
+                    SEARCHES.map { (host, address) -> async(few) { host to attempt { search(host, address) } } }.awaitAll()
                 }
-                if (answers.any { it.second != null }) searchedAtMs = clockMs()
+                answers.forEach { (_, answer) -> answer?.forEach { candidates.putIfAbsent(it.origin.repository, it) } }
+                val silent = answers.filter { it.second == null }.map { it.first }
+                before.filter { it.repository.host in silent }.forEach { candidates.putIfAbsent(it.repository, it.candidate()) }
+                if (silent.size < answers.size) {
+                    searchedAtMs = clockMs()
+                    if (readAll) readAtMs = searchedAtMs
+                }
                 attempt { readBlocked() }?.let { blocked = it }
             } else {
                 before.forEach { candidates[it.repository] = it.candidate() }
@@ -124,16 +144,21 @@ internal class ExtensionFinder(
                 candidates.values.filter { it.updatedAt >= oldest }.map { candidate ->
                     async(few) {
                         val known = before.firstOrNull { it.origin == candidate.origin }
-                        if (!everything && candidate !in identified && known != null) {
-                            known
-                        } else {
-                            runCatching { describe(candidate) }.getOrElse { if (it is CancellationException) throw it else known }
+                        val asBefore = candidate !in identified && !readAll
+                        when {
+                            asBefore && known != null && (!everything || known.updatedAt == candidate.updatedAt) ->
+                                FoundExtension(
+                                    candidate.origin, known.tag, candidate.updatedAt, candidate.stars, candidate.fork,
+                                    known.manifestText, known.manifest,
+                                )
+                            asBefore && empty[candidate.origin.repository] == candidate.updatedAt -> null
+                            else -> runCatching { describe(candidate) }.getOrElse { if (it is CancellationException) throw it else known }
                         }
                     }
                 }.awaitAll()
             }.filterNotNull()
                 .filter { it.manifest.id !in blocked }
-                .sortedWith(compareByDescending<FoundExtension> { it.stars }.thenByDescending { it.updatedAt })
+                .sortedWith(compareByDescending<FoundExtension> { it.stars }.thenBy { it.fork }.thenByDescending { it.updatedAt })
             keep()
             // The address that a listener typed does not hold the numbers yet.
             for (pkg in installed) {
@@ -176,18 +201,19 @@ internal class ExtensionFinder(
     }
 
     /** A repository as its host describes it. */
-    private class Candidate(val origin: PackageOrigin, val updatedAt: String, val stars: Int)
+    private class Candidate(val origin: PackageOrigin, val updatedAt: String, val stars: Int, val fork: Boolean)
 
-    private fun FoundExtension.candidate() = Candidate(origin, updatedAt, stars)
+    private fun FoundExtension.candidate() = Candidate(origin, updatedAt, stars, fork)
 
-    private fun search(host: Host): List<Candidate> {
-        val text = read(searchAddress(host)) ?: throw IOException("Nothing at ${host.domain}")
+    private fun search(host: Host, address: String): List<Candidate> {
+        val text = read(address) ?: throw IOException("Nothing at ${host.domain}")
         val list = when (host) {
             Host.GITHUB -> JSONObject(text).getJSONArray("items")
             Host.GITLAB -> JSONArray(text)
             Host.CODEBERG -> JSONObject(text).getJSONArray("data")
         }
-        return list.objects().mapNotNull { candidate(host, it) }
+        // A template is where an extension begins, and none itself.
+        return list.objects().filterNot { it.optBoolean("is_template") }.mapNotNull { candidate(host, it) }
     }
 
     private fun identify(repository: ExtensionRepository): Candidate? {
@@ -205,19 +231,22 @@ internal class ExtensionFinder(
         val ids = json.optLong("id").toString() + "/" + (json.optJSONObject(if (gitLab) "namespace" else "owner")?.optLong("id") ?: 0L)
         val updatedAt = listOf("pushed_at", "last_activity_at", "updated_at").firstNotNullOfOrNull { key -> json.optString(key).ifBlank { null } }
         val stars = listOf("stargazers_count", "star_count", "stars_count").maxOf(json::optInt)
-        return Candidate(PackageOrigin(repository, ids), updatedAt.orEmpty(), stars)
+        val fork = json.optBoolean("fork") || json.has("forked_from_project")
+        return Candidate(PackageOrigin(repository, ids), updatedAt.orEmpty(), stars, fork)
     }
 
     /** The extension in the repository of [candidate], or null when it holds none. */
     private fun describe(candidate: Candidate): FoundExtension? {
         val repository = candidate.origin.repository
         val tag = redirect(repository.newestRelease)?.let(ExtensionRepository::tagIn)
-        return found(candidate, tag, read(repository.file(tag, "manifest.json")) ?: return null)
+        val found = read(repository.file(tag, "manifest.json"))?.let { found(candidate, tag, it) }
+        if (found == null) empty[repository] = candidate.updatedAt
+        return found
     }
 
     private fun found(candidate: Candidate, tag: String?, manifestText: String): FoundExtension? =
         OrpheonManifest.parse(manifestText)
-            ?.let { FoundExtension(candidate.origin, tag, candidate.updatedAt, candidate.stars, manifestText, it) }
+            ?.let { FoundExtension(candidate.origin, tag, candidate.updatedAt, candidate.stars, candidate.fork, manifestText, it) }
 
     private fun readBlocked(): Set<String> {
         val json = JSONObject(read(BLOCKED_ADDRESS) ?: return emptySet())
@@ -233,11 +262,12 @@ internal class ExtensionFinder(
         runCatching {
             val json = JSONObject(kept.takeIf { it.isFile }?.readText() ?: return)
             searchedAtMs = json.optLong("at")
+            readAtMs = json.optLong("readAt")
             blocked = json.optJSONArray("blocked").let { list -> (0 until (list?.length() ?: 0)).mapTo(HashSet()) { list!!.getString(it) } }
             json.optJSONArray("downloads").objects().forEach { downloads[it.getString("page")] = it.getLong("count") to it.getLong("at") }
             all = json.optJSONArray("found").objects().mapNotNull { item ->
                 val repository = ExtensionRepository.of(item.getString("page")) ?: return@mapNotNull null
-                val candidate = Candidate(PackageOrigin(repository, item.getString("ids")), item.getString("updated"), item.optInt("stars"))
+                val candidate = Candidate(PackageOrigin(repository, item.getString("ids")), item.getString("updated"), item.optInt("stars"), item.optBoolean("fork"))
                 found(candidate, item.optString("tag").ifEmpty { null }, item.getString("manifest"))
             }
         }.onFailure { Log.w(TAG, "The kept search result is not readable: ${it.message}") }
@@ -246,10 +276,10 @@ internal class ExtensionFinder(
     private fun keep() {
         val items = all.map {
             JSONObject().put("page", it.repository.page).put("ids", it.origin.ids).put("tag", it.tag.orEmpty())
-                .put("updated", it.updatedAt).put("stars", it.stars).put("manifest", it.manifestText)
+                .put("updated", it.updatedAt).put("stars", it.stars).put("fork", it.fork).put("manifest", it.manifestText)
         }
         val counts = downloads.map { (page, read) -> JSONObject().put("page", page).put("count", read.first).put("at", read.second) }
-        val json = JSONObject().put("at", searchedAtMs).put("blocked", JSONArray(blocked)).put("found", JSONArray(items))
+        val json = JSONObject().put("at", searchedAtMs).put("readAt", readAtMs).put("blocked", JSONArray(blocked)).put("found", JSONArray(items))
             .put("downloads", JSONArray(counts))
         runCatching { kept.writeText(json.toString()) }.onFailure { Log.w(TAG, "Could not keep the search result: ${it.message}") }
     }
@@ -257,7 +287,8 @@ internal class ExtensionFinder(
     private companion object {
         const val TAG = "ExtensionFinder"
         const val TOPIC = "myspoti-extension"
-        const val SEARCH_AGAIN_MS = 6L * 60L * 60L * 1_000L
+        const val SEARCH_AGAIN_MS = 10L * 60L * 1_000L
+        const val READ_AGAIN_MS = 6L * 60L * 60L * 1_000L
         const val DOWNLOADS_AGAIN_MS = 24L * 60L * 60L * 1_000L
 
         /** Extensions that nobody has worked on for so long are left out, as in the other stores. */
@@ -271,11 +302,17 @@ internal class ExtensionFinder(
         /** The requests that run beside each other. */
         val few = Dispatchers.IO.limitedParallelism(8)
 
-        fun searchAddress(host: Host): String = when (host) {
-            Host.GITHUB -> "https://api.github.com/search/repositories?q=topic:$TOPIC+fork:true+archived:false&sort=updated&order=desc&per_page=100"
-            Host.GITLAB -> "https://gitlab.com/api/v4/projects?topic=$TOPIC&visibility=public&archived=false&order_by=last_activity_at&sort=desc&per_page=100"
-            Host.CODEBERG -> "https://codeberg.org/api/v1/repos/search?q=$TOPIC&topic=true&archived=false&sort=updated&order=desc&limit=50"
-        }
+        /** The apps that run these packages, as repositories name them. */
+        val APPS = listOf("orpheon", "myspoti", "revera", "spotishit")
+
+        /** Each address is one search; GitHub answers ten in a minute. */
+        val SEARCHES: List<Pair<Host, String>> =
+            (listOf("topic:$TOPIC") + APPS.map { "$it+extension+in:name,description,topics" }).map { words ->
+                Host.GITHUB to "https://api.github.com/search/repositories?q=$words+fork:true+archived:false&sort=updated&order=desc&per_page=100"
+            } + listOf(
+                Host.GITLAB to "https://gitlab.com/api/v4/projects?topic=$TOPIC&visibility=public&archived=false&order_by=last_activity_at&sort=desc&per_page=100",
+                Host.CODEBERG to "https://codeberg.org/api/v1/repos/search?q=$TOPIC&topic=true&archived=false&sort=updated&order=desc&limit=50",
+            )
 
         /** The downloads of all packages in [releases], without those of other files. */
         fun downloadsIn(releases: String): Long = JSONArray(releases).objects()

@@ -75,6 +75,10 @@ import com.music.spotui.R
 import com.music.spotui.di.CoverPaletteColors
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.ThemeStore
+import com.music.spotui.ui.components.GlassBackdrop
+import com.music.spotui.ui.components.rememberGlassBackdrop
+import com.music.spotui.ui.immersive.ImmersiveTopBar
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroBackground
 import com.music.spotui.ui.theme.ZiroRed
@@ -83,7 +87,7 @@ import com.music.spotui.ui.window.toWindowEdge
 import kotlin.math.roundToInt
 
 /** Height of the bar's row under the status bar. */
-private val BAR_ROW = 58.dp
+internal val BAR_ROW = 58.dp
 
 /** Where a pinned cover's top edge stays, measured from the bottom of the status bar. */
 private val PIN_LINE = 23.dp
@@ -161,6 +165,9 @@ class PlaylistCollapse internal constructor(
     internal val style: CollapseStyle,
 ) {
     internal var header: LayoutCoordinates? = null
+
+    /** What the list draws, for the glass of the Immersive structure's bar; null in the classic one. */
+    internal var glass: GlassBackdrop? = null
 
     /** Whether the find field above the header is in use. */
     internal val find = PlaylistFindState.of(listState)
@@ -391,7 +398,7 @@ internal fun rememberPlaylistCollapse(
         save = { it.savedAnchors() },
         restore = { saved -> PlaylistCollapse(listState, headerKey, style).apply { restoreAnchors(saved) } },
     ),
-) { PlaylistCollapse(listState, headerKey, style) }
+) { PlaylistCollapse(listState, headerKey, style) }.also { it.glass = if (immersive) rememberGlassBackdrop() else null }
 
 /** Marks the root of the list header, which the other anchors are measured from. */
 internal fun Modifier.collapseHeader(collapse: PlaylistCollapse?): Modifier =
@@ -648,6 +655,7 @@ internal fun PlaylistTopBar(
         collapse.barBottom = barBottom
         collapse.density = density.density
     }
+    if (immersive) return ImmersiveTopBar(collapse, title, playing, with(density) { barBottom.toDp() }, onBack, onPlay, onMore)
     val statusDp = with(density) { statusPx.toDp() }
     val solid by remember(collapse) { derivedStateOf { collapse.backdrop() > 0.5f } }
     val playShown by remember(collapse) { derivedStateOf { collapse.playY() != null } }

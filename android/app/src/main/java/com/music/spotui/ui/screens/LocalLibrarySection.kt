@@ -68,6 +68,8 @@ import com.music.spotui.playlistedit.PlaylistEditLogic
 import com.music.spotui.smart.SmartPlaylist
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.navigation.localAlbumRoute
 import com.music.spotui.ui.navigation.localArtistRoute
@@ -193,7 +195,7 @@ private class LocalMatches(snapshot: LocalLibrarySnapshot, query: String) {
 private fun LocalSummaryRow(tab: LocalLibraryTab, found: LocalMatches, onPlay: (List<LocalSong>) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = if (immersive) Gutter else 18.dp, vertical = 4.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(Lang.t("Local"), color = ZiroTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)

@@ -45,6 +45,7 @@ import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.queue.SavedQueues
 import com.music.spotui.stream.PlaybackQueue
 import com.music.spotui.stream.PlaybackTransport
+import com.music.spotui.stream.PlayerContextLink
 import com.music.spotui.stream.SleepTimer
 import com.music.spotui.stream.Tune
 import com.music.spotui.threads.Workers
@@ -656,6 +657,24 @@ class CurrentSongState @Inject constructor() {
         if (same) return
         replaceQueueByUser(songs, context, list)
         leaveOutHidden()
+    }
+
+    /**
+     * Whether one of [songs] plays from the list on their page, named by [context] or [list], so that
+     * the page's button pauses and resumes. The song alone does not say so: it stands in many lists.
+     */
+    fun playsFrom(songs: List<SongsModel>, context: SpotifyPlaybackContext? = null, list: PhoneList? = null): Boolean =
+        songs.any { PlaybackTransitionGuard.isCurrent(it, _songId.value) } && isStartedFrom(context, list) { songs.map { it.id } }
+
+    /** Whether the queue was started from the list [context] or [list], which has the songs [ids]. */
+    fun isStartedFrom(context: SpotifyPlaybackContext?, list: PhoneList?, ids: () -> Collection<Int>): Boolean {
+        startedFrom?.let { return it == context }
+        phoneList?.let { return list != null && PlayerContextLink.samePage(it.route, list.route) }
+        // Another device of the account names only playlists, so the song has to do.
+        if (com.music.spotui.connect.RemoteFollow.live) return true
+        // A queue without a name comes from a search or was saved by an earlier version.
+        val queued = _queue.value.mapTo(HashSet()) { it.id }
+        return queued.containsAll(ids())
     }
 
     /** The songs of a list that was just named without those that stay out of its queue ([leftOut]). */

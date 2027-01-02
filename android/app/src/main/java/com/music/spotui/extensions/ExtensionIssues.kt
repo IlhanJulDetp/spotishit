@@ -39,6 +39,8 @@ object ExtensionIssues {
         SET_UP,
         /** Open the extension's page (update, reinstall or read the error). */
         OPEN,
+        /** Remove the extension, which fails at nearly every song. */
+        REMOVE,
     }
 
     /** One extension that needs the listener, with the problem in plain words and its [fix]. */
@@ -133,6 +135,8 @@ object ExtensionIssues {
                 else -> Fix.SET_UP
             }
             listing.needsAction -> if (listing.browserCheck) Fix.RUN_CHECK else Fix.OPEN
+            // One that is off fails no more.
+            listing.keepsFailing && listing.enabled -> return Issue(listing.id, listing.name, "Keeps failing", Fix.REMOVE)
             else -> return null
         }
         // "Ready" and "Off" say nothing about the problem, so the missing piece is named instead.
@@ -140,7 +144,7 @@ object ExtensionIssues {
             Fix.ADD_KEY -> "API key needed"
             Fix.SIGN_IN -> "Sign in needed"
             Fix.RUN_CHECK -> "Browser check needed"
-            Fix.SET_UP, Fix.OPEN -> "Setup needed"
+            Fix.SET_UP, Fix.OPEN, Fix.REMOVE -> "Setup needed"
         }
         return Issue(listing.id, listing.name, problem, fix)
     }
@@ -152,5 +156,6 @@ object ExtensionIssues {
         Fix.RUN_CHECK -> "Run check"
         Fix.SET_UP -> "Set up"
         Fix.OPEN -> "Open"
+        Fix.REMOVE -> "Remove"
     }
 }

@@ -413,7 +413,7 @@ private fun StoreDiscover(
                 StoreListRow(listing, { onOpen(listing) }, { onInstall(listing) }, { onUpdate(listing) }, rank = index + 1)
             }
         }
-        val fresh = all.filter { !it.updatedAt.isNullOrBlank() }.sortedByDescending { it.updatedAt }
+        val fresh = toDiscover(storeListings(state), tapped).filter { !it.updatedAt.isNullOrBlank() }.sortedByDescending { it.updatedAt }
         if (fresh.size >= 2) {
             item(key = "new_header") {
                 StoreSectionHeader(Lang.t("New and noteworthy"), modifier = Modifier.padding(top = 18.dp))
@@ -561,8 +561,9 @@ private fun FeaturedHero(
                             Modifier.align(Alignment.BottomStart).insidePage(toEdge = true).padding(horizontal = 24.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (listing.lossless) {
-                                LosslessBadge(onDark = false)
+                            val quality = betterThanHigh(listing)
+                            if (quality != null) {
+                                LosslessBadge(onDark = false, quality = quality)
                             } else {
                                 StoreText(
                                     categoryOf(listing) ?: Lang.t("Extension"),

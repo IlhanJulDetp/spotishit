@@ -92,6 +92,9 @@ class PlayerViewModel @Inject constructor(
     /** Starts [songs] shuffled with no playback context and returns the first song, or null when empty. [list] is as in [nameStartedList]. */
     fun startShuffled(songs: List<SongsModel>, list: PhoneList? = null): SongsModel? = currentSongState.startShuffled(songs, list = list)
 
+    /** Whether the music plays from [list] with its [songs]; see [CurrentSongState.playsFrom]. */
+    fun playsFrom(songs: List<SongsModel>, list: PhoneList): Boolean = currentSongState.playsFrom(songs, list = list)
+
     /** Names the list that was just started, one that is kept on the phone. */
     fun nameStartedList(list: PhoneList) = currentSongState.nameStartedList(list)
 

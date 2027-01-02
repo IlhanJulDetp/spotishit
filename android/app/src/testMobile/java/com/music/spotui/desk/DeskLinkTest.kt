@@ -94,7 +94,8 @@ class DeskLinkTest {
         server.close()
         waitUntil { !DeskLink.active }
         PhoneCompanionServer.stop()
-        // The effect of a test does not stay on for the tests after it.
+        // Neither the computers nor the effect of a test are there for the tests after it.
+        DeskStore.all(context).forEach { DeskStore.remove(context, it.pairId) }
         context.getSharedPreferences("spotishit_sound", Context.MODE_PRIVATE).edit().clear().commit()
         SoundFx.applyExternal(context)
         // What listens to the settings of this test stops on the main thread.

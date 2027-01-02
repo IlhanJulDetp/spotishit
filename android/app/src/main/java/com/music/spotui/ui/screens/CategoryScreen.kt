@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
@@ -57,6 +58,11 @@ import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.Loader
 import com.music.spotui.ui.components.Snackbar
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.CoverTile
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ImmersiveLibraryTop
+import com.music.spotui.ui.immersive.coverColumns
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.navigation.playlistRoute
 import com.music.spotui.ui.theme.AppBackground
@@ -73,7 +79,7 @@ fun CategoryScreen(navController: NavController, genre: String, title: String) {
     Column(
         modifier = Modifier.fillMaxSize().themedBackground(AppBackground).statusBarsPadding()
     ) {
-        Row(
+        if (immersive) ImmersiveLibraryTop(title, { navController.popBackStack() }) else Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,14 +122,14 @@ private fun CategoryGrid(entries: List<LibraryEntry>, navController: NavControll
         return
     }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(columnsOnPage(2)),
-        contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, bottomChromeInset()),
+        columns = GridCells.Fixed(if (immersive) coverColumns() else columnsOnPage(2)),
+        contentPadding = (if (immersive) Gutter else 12.dp).let { PaddingValues(it, 8.dp, it, bottomChromeInset()) },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         items(entries) { entry ->
-            Column(
+            if (immersive) CoverTile(entry.coverUri.toUri(), entry.name, entry.subtitle) { navController.navigate(playlistRoute(entry.spotifyId, entry.name)) } else Column(
                 modifier = Modifier
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

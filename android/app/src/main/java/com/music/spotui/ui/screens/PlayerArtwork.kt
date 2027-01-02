@@ -171,9 +171,15 @@ internal fun PlayerArtwork(
     picture: MusicVideoMode.Active?,
     captions: Transcript?,
     modifier: Modifier,
+    /** What lies over a cover that fills the page; null for the card. */
+    filling: CoverRoom? = null,
 ) {
     val vibe = Vibes.current
     val style = PageStyles.current
+    if (filling != null) {
+        FillingArtwork(player, song, covers, filling, style.coverFade, alpha, vibe.art, picture, captions, modifier)
+        return
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier

@@ -14,10 +14,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -51,9 +53,15 @@ import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.music.spotui.desk.DeskExtensions
 import com.music.spotui.lyrics.ResourceWeb
+import com.music.spotui.plugins.SpotishitPlugins
 import com.music.spotui.stream.Lang
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 import java.util.Locale
@@ -166,6 +174,7 @@ window.addEventListener('message', function (event) {
     private const val EXTENSION_RESULT_SETTLE_MS = 3_000L
 
     private val main = Handler(Looper.getMainLooper())
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
     private var session: Session? = null
@@ -556,6 +565,23 @@ window.addEventListener('message', function (event) {
             webView.loadUrl(request.url, mapOf("Accept-Language" to acceptLanguage()))
         }
 
+        /** Opens the store's page of the WebView in use, or null when it is unknown. */
+        private fun browserPage(activity: Activity): (() -> Unit)? {
+            val name = WebViewCompat.getCurrentWebViewPackage(activity)?.packageName ?: return null
+            fun show(address: String) = runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }.isSuccess
+            return { if (!show("market://details?id=$name")) show("https://play.google.com/store/apps/details?id=$name") }
+        }
+
+        /** Ends the check and turns the extension off; its songs then come from the other sources. */
+        private fun turnOff() {
+            val id = request.extensionId
+            finishWithError("closed")
+            val installed = SpotishitPlugins.host?.catalog?.findById(id) != null
+            storeScope.launch {
+                DeskExtensions.store(appContext).setEnabled(if (installed) id else OrpheonRuntime.PROVIDER_PREFIX + id, false)
+            }
+        }
+
         /** What the panel shows: that the check runs, the page itself, or that the check failed. */
         private fun turnTo(next: Face) {
             face = next
@@ -768,7 +794,7 @@ window.addEventListener('message', function (event) {
             val margin = if (request.account) 0 else dp(16)
             val pane = FrameLayout(activity)
             pane.addView(webView, FrameLayout.LayoutParams(MATCH, MATCH).apply { setMargins(margin, margin, margin, 0) })
-            cover = CheckCover(activity, PANEL_COLOR, ::tryAgain).also { pane.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
+            cover = CheckCover(activity, PANEL_COLOR, ::tryAgain, browserPage(activity), ::turnOff).also { pane.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
             root.addView(pane, LinearLayout.LayoutParams(MATCH, 0, 1f))
             decor.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
             root.bringToFront()

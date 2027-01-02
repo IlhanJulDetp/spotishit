@@ -236,6 +236,9 @@ class ProviderRegistry(
             pinnedProviderId = pinnedProviderId,
             ignoreTransient = includeCoolingDown,
         ).filter { it.id !in excludedProviderIds }
+            // Many sources accept the Atmos tier and answer with FLAC. Those are asked at Lossless, the
+            // tier that Atmos steps down to, so their files are kept and found under that one.
+            .filter { capability != ProviderCapability.STREAM || tier != PluginContract.Quality.ATMOS || returnsAtmos(it.id) }
 
         fun inOrder(tier: String?): List<ProviderCandidate> {
             val indexById = lineup(capability, tier).active.withIndex().associate { it.value to it.index }
@@ -270,6 +273,29 @@ class ProviderRegistry(
             includeCoolingDown = includeCoolingDown,
         )
         return lossless + compressed + highOnly
+    }
+
+    /**
+     * The stream sources asked for a song at [qualityTier], also those that are asked only after the
+     * step down from Dolby Atmos to Lossless, in the order they are asked. The other parameters are
+     * those of [getOrderedProviders].
+     */
+    fun streamOrder(
+        qualityTier: String,
+        networkType: Int = PluginContract.NetworkType.UNKNOWN,
+        pinnedProviderId: String? = null,
+        includeCoolingDown: Boolean = false,
+    ): List<ProviderCandidate> {
+        val atmos = qualityTier == PluginContract.Quality.ATMOS
+        return (if (atmos) listOf(qualityTier, PluginContract.Quality.LOSSLESS) else listOf(qualityTier)).flatMap { tier ->
+            getOrderedProviders(
+                capability = ProviderCapability.STREAM,
+                qualityTier = tier,
+                networkType = networkType,
+                pinnedProviderId = pinnedProviderId,
+                includeCoolingDown = includeCoolingDown,
+            )
+        }.distinctBy { it.id }
     }
 
     /**
@@ -345,6 +371,10 @@ class ProviderRegistry(
     /** Whether the provider [providerId] returns lossless audio, from its manifest or the known list. */
     fun returnsLossless(providerId: String): Boolean =
         ProviderDefaults.returnsLossless(providerId, catalog.findById(providerId)?.declaresLossless)
+
+    /** Whether the provider [providerId] is asked for Dolby Atmos. */
+    fun returnsAtmos(providerId: String): Boolean =
+        ProviderDefaults.returnsAtmos(providerId, catalog.findById(providerId)?.declaresAtmos == true)
 
     /** Whether [candidate] has songs in the small version that Data saver asks for. */
     fun servesSmallVersions(candidate: ProviderCandidate): Boolean = when (candidate) {

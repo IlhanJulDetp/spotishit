@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,9 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -52,6 +56,7 @@ import com.music.spotui.podcast.YourEpisodes
 import com.music.spotui.podcast.rememberEpisodeSaved
 import com.music.spotui.quality.PlayingQuality
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.accentOnDark
 import com.music.spotui.ui.components.readWhole
 import com.music.spotui.ui.components.redrawnAlone
@@ -69,6 +74,7 @@ import com.music.spotui.vibes.customizePart
 import com.music.spotui.vibes.likeBurst
 import com.music.spotui.vibes.partColour
 import com.music.spotui.vibes.rememberLikeBurst
+import com.music.spotui.vibes.vibePress
 import kotlinx.coroutines.delay
 
 /** How long a new song may take to name its source before the line that is kept free for it closes. */
@@ -105,6 +111,9 @@ private fun QualityLine(songId: Int, source: String, quality: String, shown: Boo
     Spacer(Modifier.height(height))
 }
 
+/** A light disc behind a button of 40 dp, a little smaller than what answers a tap. */
+private fun Modifier.behindRound(): Modifier = drawBehind { drawCircle(Color.White.copy(alpha = 0.16f), radius = 17.dp.toPx()) }
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun PlayerInfo(
@@ -133,6 +142,11 @@ fun PlayerInfo(
     playing: Boolean = false,
     coverUrl: String = "",
     showCoverThumb: Boolean = false,
+    /** How much of the small cover and of the buttons at the end is seen, from 0 to 1; read while drawing. */
+    thumb: () -> Float = { 1f },
+    buttons: () -> Float = { 1f },
+    /** Opens the menu of the song, for a page whose top line has no button for it. */
+    onMenu: (() -> Unit)? = null,
 ) {
 
     Row(
@@ -172,7 +186,8 @@ fun PlayerInfo(
                     modifier = Modifier
                         .padding(end = 14.dp)
                         .size(thumbSize)
-                        .clip(RoundedCornerShape(4.dp)),
+                        .graphicsLayer { alpha = thumb() }
+                        .clip(RoundedCornerShape(if (PageStyles.current.panels) 6.dp else 4.dp)),
                     highRes = false,
                     compact = true,
                     contentDescription = "",
@@ -190,7 +205,7 @@ fun PlayerInfo(
                     .onSizeChanged { textBlockPx = it.height }
                     .customizePart(Part.TITLE)
                     // The save button takes room on one side only; the same room on the other centres the title on the screen.
-                    .then(if (centred) Modifier.fillMaxWidth().padding(start = if (savable || episodeId != null) 52.dp else 12.dp) else Modifier),
+                    .then(if (centred) Modifier.fillMaxWidth().padding(start = (if (savable || episodeId != null) 52.dp else 12.dp) + (if (onMenu != null) 44.dp else 0.dp)) else Modifier),
                 horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
             ) {
                 Text(
@@ -233,7 +248,7 @@ fun PlayerInfo(
                         ).readWhole(songSinger, playing),
                     )
                 }
-                QualityLine(songId, source, quality, shown = sourceShown)
+                QualityLine(songId, source, quality, shown = sourceShown && !pageStyle.qualityBelow)
             }
         }
 
@@ -242,19 +257,37 @@ fun PlayerInfo(
         val firstLikeDemo = remember { likeDemo }
         LaunchedEffect(likeDemo) { if (likeDemo != firstLikeDemo) likeBurst.fire() }
         val saveView = androidx.compose.ui.platform.LocalView.current
+        val style = PageStyles.current
+        val markSize = if (style.roundButtons) 20.dp else 26.dp
+        val round = Modifier.graphicsLayer { alpha = buttons() }.then(if (style.roundButtons) Modifier.behindRound() else Modifier)
+        // Round buttons have the size that Android asks of a touch target beside another one.
+        val touch = if (style.roundButtons) 44.dp else 40.dp
         if (episodeId != null) {
-            if (saveSong != null) com.music.spotui.ui.components.EpisodeSaveButton(saveSong, size = 26.dp, touch = 40.dp, on = accentOnDark(AppPalette), modifier = Modifier.customizePart(Part.LIKE))
+            if (saveSong != null) com.music.spotui.ui.components.EpisodeSaveButton(saveSong, size = markSize, touch = touch, on = accentOnDark(AppPalette), modifier = Modifier.customizePart(Part.LIKE).then(round), shape = style.saveShape)
         } else if (savable) com.music.spotui.ui.components.SaveButton(
             saved = com.music.spotui.playlistedit.rememberAdded(spotifyTrackId, isLiked.value),
             item = songId,
-            size = 26.dp,
-            touch = 40.dp,
+            size = markSize,
+            touch = touch,
             on = accentOnDark(AppPalette),
-            modifier = Modifier.customizePart(Part.LIKE).likeBurst(likeBurst, accentOnDark(AppPalette), ZiroRed),
+            shape = style.saveShape,
+            modifier = Modifier.customizePart(Part.LIKE).likeBurst(likeBurst, accentOnDark(AppPalette), ZiroRed).then(round),
         ) {
             val song = saveSong
                 ?: com.music.spotui.data.entity.SongsModel(songId, songTitle, "", songSinger, coverUrl, "", spotifyTrackId)
             com.music.spotui.ui.components.SaveSheet.tap(context, saveView, song)
+        }
+        if (onMenu != null) {
+            if (!style.roundButtons) Spacer(Modifier.width(4.dp))
+            val press = remember { MutableInteractionSource() }
+            androidx.compose.foundation.layout.Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .vibePress(press)
+                    .size(touch)
+                    .then(round)
+                    .clickable(interactionSource = press, indication = null, role = Role.Button, onClick = onMenu),
+            ) { Icon(MenuGlyphs.Dots, Lang.t("More options"), Modifier.size(22.dp), tint = Color.White) }
         }
     }
 

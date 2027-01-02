@@ -139,7 +139,7 @@ internal class LikedSongsActions(
      */
     fun play() {
         val songs = liked.songs
-        val current = songs.any { it.id == model.currentSongId.value }
+        val current = model.playsFrom(songs)
         val playing = model.currentSongPlayingState.value
         if (current) {
             model.continueList(songs)

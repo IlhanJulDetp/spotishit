@@ -12,6 +12,7 @@ package com.music.spotui.stream
 
 import android.content.Context
 import com.music.spotui.data.preferences.StreamQuality
+import com.music.spotui.data.preferences.currentStreamingQuality
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.host.registry.ProviderCandidate
 import com.music.spotui.plugin.host.registry.ProviderCapability
@@ -118,11 +119,6 @@ internal object QualityOrder {
     /** The sources asked at [tier], in order (see [lineup]). */
     @JvmStatic
     fun rows(context: Context, downloads: Boolean, tier: String): List<Row> = lineup(context, downloads, tier).rows
-
-    /** Name of the first source asked at [tier], or null when there is none. */
-    @JvmStatic
-    fun first(context: Context, downloads: Boolean, tier: String): String? =
-        rows(context, downloads, tier).firstOrNull()?.name
 
     /**
      * Moves the source at [from] to [to] (positions in [Lineup.rows]) and saves the order. Returns
@@ -250,7 +246,7 @@ internal object QualityOrder {
     /** The tier the order screen opens on: the one used on the current network, or by downloads. */
     @JvmStatic
     fun currentTier(context: Context, downloads: Boolean): String =
-        if (downloads) PluginRoutes.downloadTier(context) else PluginRoutes.playbackTier(context)
+        if (downloads) PluginRoutes.downloadTier(context) else PluginRoutes.tierFor(currentStreamingQuality(context))
 
     /**
      * Saves [ids] as the order of [current]. Every installed source that is not in it is kept out

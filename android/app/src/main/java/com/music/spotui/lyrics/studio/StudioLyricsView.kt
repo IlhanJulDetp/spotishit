@@ -122,10 +122,12 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.music.spotui.lyrics.LyricsRoom
 import com.music.spotui.lyrics.LyricsSurface
 import com.music.spotui.lyrics.SpicyArt
 import com.music.spotui.lyrics.SpicyLyrics
@@ -202,8 +204,14 @@ class StudioUiState {
      * pixels; zeros with gesture navigation. The full-screen controls stay clear of it.
      */
     var buttons by mutableStateOf(NavigationButtons.NONE)
-    /** Whether the lyrics have a title and controls of their own; the page of a TV has others beside them. */
+    /**
+     * Whether the lyrics have a title, controls and a background of their own; the page of a TV and
+     * Now Playing have others around them.
+     */
     var framed = true
+
+    /** What lies over the lyrics inside Now Playing. */
+    internal var room: LyricsRoom? = null
 }
 
 /** Reads where the lyrics came from and how their timing was adjusted. */
@@ -240,8 +248,12 @@ class StudioLyricsView(
     context: Context,
     private val inline: Boolean,
     private val bridge: SpicyLyrics.Bridge,
+    room: LyricsRoom? = null,
 ) : FrameLayout(context), LyricsSurface {
-    private val state = StudioUiState()
+    private val state = StudioUiState().also {
+        it.framed = room == null
+        it.room = room
+    }
     private var data: JSONObject? = null
     private var seekCount = 0L
     private var lastPosition = 0L
@@ -644,8 +656,9 @@ private fun StudioScreen(state: StudioUiState, inline: Boolean, actions: StudioA
     val pageColour = partColour(config.pageColour) { state.accent }
     val highlight by animateColorAsState(studioHighlight(config, state.accent), tween(500), label = "lyricHighlight")
     val playing = state.isPlaying && state.active
+    val whole = !inline && state.framed
     // The screen is kept on by the lyrics host (SpicyLyrics.applyAwake), for every renderer.
-    val autoHide = !inline && config.controls == StudioPrefs.CONTROLS_AUTO
+    val autoHide = whole && config.controls == StudioPrefs.CONTROLS_AUTO
     val controls = rememberControlsVisibility(autoHide, playing, menuOpen)
     // While the controls show over the lines (auto-hiding controls), the lines fade out above
     // them instead of running under the seek line and buttons.
@@ -653,8 +666,8 @@ private fun StudioScreen(state: StudioUiState, inline: Boolean, actions: StudioA
     // In a low window, such as a phone on its side, the cover and the controls stand beside the lines, and
     // with a smaller head or none the controls are one row below them.
     val layout = windowLayout()
-    val low = !inline && layout.lowLandscape
-    val beside = !inline && layout.sidePanel && config.header == StudioPrefs.HEADER_FULL
+    val low = whole && layout.lowLandscape
+    val beside = whole && layout.sidePanel && config.header == StudioPrefs.HEADER_FULL
     val besideNow = rememberUpdatedState(beside)
     val footerShown = animateFloatAsState(if (autoHide && controls.visible) 1f else 0f, tween(300), label = "footerBand")
     val footerInset = with(LocalDensity.current) { FOOTER_FADE_OVERLAP.toPx() }
@@ -672,7 +685,7 @@ private fun StudioScreen(state: StudioUiState, inline: Boolean, actions: StudioA
                     else Modifier,
                 ),
         ) {
-            StudioBackground(state, config)
+            if (state.framed) StudioBackground(state, config)
             // The background reaches behind navigation buttons and a cutout, while the lines and
             // controls stay beside them (left and right) and above them (the footer).
             val density = LocalDensity.current
@@ -682,7 +695,7 @@ private fun StudioScreen(state: StudioUiState, inline: Boolean, actions: StudioA
             Row(Modifier.fillMaxSize().then(sides)) {
                 if (beside) SongBeside(state, clock, actions, !autoHide || controls.visible, bottomButtons, onSettings = { sheetOpen = true })
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    if (beside) Spacer(Modifier.height(BESIDE_TOP)) else Header(state, inline, config, low)
+                    if (beside) Spacer(Modifier.height(BESIDE_TOP)) else if (state.framed) Header(state, inline, config, low)
                     Box(
                         Modifier.weight(1f).fillMaxWidth().then(
                             if (inline || !config.pinch) Modifier
@@ -703,7 +716,10 @@ private fun StudioScreen(state: StudioUiState, inline: Boolean, actions: StudioA
                             modifier = Modifier.fillMaxSize(),
                             highlight = highlight,
                             onLineMenu = { menuLine = it },
-                            clearBottom = { if (besideNow.value) 0f else ((footerHeight.intValue - footerInset) * footerShown.value).coerceAtLeast(0f) },
+                            clearBottom = {
+                                state.room?.covered() ?: if (besideNow.value) 0f else ((footerHeight.intValue - footerInset) * footerShown.value).coerceAtLeast(0f)
+                            },
+                            coveredNext = { state.room?.coveredNext() ?: 0f },
                         )
                         if (state.lines.isEmpty() && !state.loading) EmptyState(state, inline, actions)
                         if (autoHide && !beside) {
@@ -722,10 +738,10 @@ private fun StudioScreen(state: StudioUiState, inline: Boolean, actions: StudioA
                         pinchSize?.let { SizeBadge(it, Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) }
                     }
                     if (inline) InlineFooter(actions)
-                    else if (!autoHide && !beside) Footer(state, clock, actions, bottomButtons, onSettings = { sheetOpen = true }, oneRow = low)
+                    else if (whole && !autoHide && !beside) Footer(state, clock, actions, bottomButtons, onSettings = { sheetOpen = true }, oneRow = low)
                 }
             }
-            if (!sheetOpen) NotePill(state, Modifier.align(Alignment.TopCenter).padding(top = if (inline) 8.dp else 40.dp))
+            if (!sheetOpen) NotePill(state, Modifier.align(Alignment.TopCenter).padding(top = if (whole) 40.dp else 8.dp))
             menuLine?.let { line ->
                 LineMenu(line, state, highlight, actions, onDismiss = { menuLine = null })
             }
@@ -952,7 +968,8 @@ internal fun timingNotes(timing: StudioTiming): List<String> {
 private fun EmptyState(state: StudioUiState, inline: Boolean, actions: StudioActions) {
     val font = LocalStudioFont.current
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 28.dp),
+        // In the middle of what the controls of Now Playing leave free.
+        Modifier.fillMaxSize().graphicsLayer { translationY = -(state.room?.covered() ?: 0f) / 2f }.padding(horizontal = 28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -960,6 +977,7 @@ private fun EmptyState(state: StudioUiState, inline: Boolean, actions: StudioAct
             state.status.ifEmpty { "No lyrics for this song yet" },
             style = TextStyle(fontFamily = font, fontSize = fixedSp(if (inline) 15f else 18f), fontWeight = FontWeight.Bold),
             color = Color.White.copy(alpha = 0.75f),
+            textAlign = TextAlign.Center,
         )
         Text(
             "Try again",

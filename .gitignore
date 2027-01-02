@@ -24,6 +24,9 @@ build/
 /desktop/
 /desktop-gravify/
 /desktop-gravify-look/
+/desktop-gravify-lyrics/
+/desktop-gravify-verse/
+/desktop-gravify-sound/
 
 # Private working notes, local device and packaging helpers, and the optional DJ voice model files.
 /AGENTS.md

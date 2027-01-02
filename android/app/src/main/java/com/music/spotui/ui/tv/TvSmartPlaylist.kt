@@ -130,6 +130,7 @@ private fun TvSmartPlaylistPage(list: SmartPlaylist, held: TvSmartSongs, chrome:
         loading = found == null,
         songs = songs,
         chrome = chrome,
+        playsFrom = { player.playsFrom(it, source) },
         onPlayAll = play,
         onShuffleAll = { player.startShuffled(songs, source)?.let { startTvTrack(context, it, 0, player::updateSongState) } },
         onPlayIndex = { index ->

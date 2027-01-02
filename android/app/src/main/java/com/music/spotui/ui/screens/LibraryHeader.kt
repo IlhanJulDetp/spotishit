@@ -209,37 +209,7 @@ internal fun LibraryHeader(
             )
         } else {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                AnimatedPressable(
-                    onClick = onOpenAccount,
-                    label = "Open account menu",
-                    shape = CircleShape,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(5.dp)
-                            .border(1.dp, ZiroOutline.copy(alpha = 0.56f), CircleShape)
-                            .padding(2.dp)
-                            .clip(CircleShape)
-                            .themedBackground(ZiroSurfaceRaised, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val incognito by PrivateSession.state.collectAsState()
-                        if (incognito) {
-                            IncognitoMark(34.dp)
-                        } else if (account.imageUrl.isNotBlank()) {
-                            AccountAvatar(account.imageUrl, 34.dp)
-                        } else {
-                            Icon(
-                                Icons.Default.Person,
-                                contentDescription = null,
-                                modifier = Modifier.size(21.dp),
-                                tint = ZiroTextPrimary,
-                            )
-                        }
-                    }
-                }
+                LibraryAccountButton(account, onOpenAccount)
                 if (titleStyle == LibraryTitle.LARGE) {
                     Spacer(Modifier.weight(1f))
                 } else {
@@ -282,6 +252,42 @@ internal fun LibraryHeader(
         exit = fadeOut(tween(120)) + shrinkVertically(tween(220)),
     ) {
         LibraryTitleText(LibraryTitle.LARGE, Lang.t("Your Library"), Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, bottom = 10.dp), libraryTitleSize(LibraryTitle.LARGE), plain = colour)
+    }
+}
+
+/** The picture of the account, which opens its menu. */
+@Composable
+internal fun LibraryAccountButton(account: AccountModel, onOpenAccount: () -> Unit) {
+    AnimatedPressable(
+        onClick = onOpenAccount,
+        label = "Open account menu",
+        shape = CircleShape,
+        modifier = Modifier.size(48.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(5.dp)
+                .border(1.dp, ZiroOutline.copy(alpha = 0.56f), CircleShape)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .themedBackground(ZiroSurfaceRaised, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val incognito by PrivateSession.state.collectAsState()
+            if (incognito) {
+                IncognitoMark(34.dp)
+            } else if (account.imageUrl.isNotBlank()) {
+                AccountAvatar(account.imageUrl, 34.dp)
+            } else {
+                Icon(
+                    Icons.Default.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(21.dp),
+                    tint = ZiroTextPrimary,
+                )
+            }
+        }
     }
 }
 

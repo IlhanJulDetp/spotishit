@@ -19,6 +19,7 @@ import com.metrolist.spotify.models.SpotifyEpisodeDetails
 import com.metrolist.spotify.models.SpotifyHomeFeedItem
 import com.metrolist.spotify.models.SpotifyHomeFeedSection
 import com.music.spotui.data.api.BrowseTileImages
+import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.ui.screens.FacetItem
 import com.music.spotui.ui.screens.browseCategories
 import org.junit.Assert.assertEquals
@@ -59,6 +60,14 @@ class BrowsePagesTest {
     fun everyPageBelongsToATileOfSearch() {
         assertEquals(emptySet<String>(), BrowsePages.OF_QUERY.keys - browseCategories.map { it.third }.toSet())
         assertEquals(emptySet<String>(), BrowsePages.OF_QUERY.keys - BrowseTileImages.queries.toSet())
+    }
+
+    @Test
+    fun aTileOfSearchHasNoCoverOfAnotherListener() {
+        val theirs = LibraryEntry("0someoneElse", "Podcast", "Playlist • Spotify", "theirs", isPlaylist = true)
+        val service = LibraryEntry("37i9dQZF1DXcBWIGoYBM5M", "Top Hits", "Playlist • Spotify", "service", isPlaylist = true)
+        assertEquals("service", BrowseTileImages.coverOf(listOf(theirs, service.copy(coverUri = ""), service)))
+        assertEquals("", BrowseTileImages.coverOf(listOf(theirs)))
     }
 
     @Test

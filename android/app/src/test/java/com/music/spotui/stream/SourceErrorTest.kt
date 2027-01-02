@@ -11,6 +11,9 @@
 
 package com.music.spotui.stream
 
+import android.app.Application
+import androidx.media3.common.PlaybackException
+import com.music.spotui.cache.DeferredStreamDataSource
 import com.music.spotui.plugin.api.PluginContract.ErrorCode
 import com.music.spotui.plugin.api.v1.PluginError
 import com.music.spotui.plugin.host.PluginHostError
@@ -20,8 +23,13 @@ import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** What a listener reads about a source that did not play the song they chose it for. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class SourceErrorTest {
     private fun error(code: Int, message: String, forListeners: String? = null) =
         SourceError.of(PluginHostError.PluginReported("x", PluginError(code = code, message = message, userMessage = forListeners)), "x")
@@ -87,5 +95,21 @@ class SourceErrorTest {
         assertEquals("The stream ended early", SourceError.ofStream(null).words)
         assertEquals("Could not be reached", SourceError.ofStream(IOException(SocketTimeoutException())).words)
         assertEquals("The file didn't play", SourceError.ofStream(IllegalStateException("no decoder")).words)
+        fun code(code: Int, cause: Throwable? = null) = SourceError.ofStream(PlaybackException("Source error", cause, code)).words
+        assertEquals("The file is damaged", code(PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED))
+        assertEquals("This phone can't decode it", code(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED))
+        assertEquals("The sound output failed", code(PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED))
+        assertEquals("The license was refused", code(PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED))
+        val gone = DeferredStreamDataSource.SourceUnavailableException("No stream available for Song")
+        assertEquals("No longer has this track", code(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, gone))
+    }
+
+    @Test
+    fun directGivesTheReasonItRecorded() {
+        fun words(reason: String) = SourceError.ofDirect("track=t1 phase=Firefox fallback: $reason stage=license elapsedMs=503").words
+        assertEquals("The license was refused", words("license rejected: HTTP 403"))
+        assertEquals("Rate limited", words("license rejected: HTTP 429"))
+        assertEquals("Server error 503", words("catalogue answered HTTP 503"))
+        assertEquals("Could not be reached", words("SocketTimeoutException: timeout"))
     }
 }

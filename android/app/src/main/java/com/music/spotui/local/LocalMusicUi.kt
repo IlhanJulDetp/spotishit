@@ -74,6 +74,7 @@ import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.R
 import com.music.spotui.di.PhoneList
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.home.homeEdge
 import com.music.spotui.queue.SavedQueues
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
@@ -140,7 +141,7 @@ fun playLocalSongs(
 @Composable
 internal fun LocalChips(labels: List<String>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = homeEdge),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier,
     ) {
@@ -178,7 +179,7 @@ fun LocalPermissionCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = homeEdge, vertical = 12.dp)
             .border(1.dp, ZiroOutline.copy(alpha = 0.7f), LookUi.round(16f))
             .themedBackground(ZiroSurface, LookUi.round(16f))
             .padding(18.dp),
@@ -266,7 +267,7 @@ fun LocalGroupedCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = homeEdge)
             .clip(shape)
             .border(1.dp, ZiroOutline.copy(alpha = 0.45f), shape)
             .themedBackground(ZiroSurface.copy(alpha = 0.85f), shape),
@@ -297,7 +298,7 @@ fun LocalGroupedCardPart(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = homeEdge)
             .clip(shape)
             .drawWithContent {
                 drawContent()
@@ -338,7 +339,7 @@ fun LocalGroupSectionHeader(
         itemVerticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = homeEdge, vertical = 12.dp),
     ) {
         Text(
             text = title,

@@ -57,6 +57,12 @@ enum class CoverSize(val label: String, val scale: Float) { SMALL("Small", 0.76f
 /** The size of the song title on Now Playing. */
 enum class TitleSize(val label: String, val scale: Float) { NORMAL("Normal", 1f), LARGE("Large", 1.25f), HUGE("Huge", 1.55f) }
 
+/** The mark of the button that saves the playing song. */
+enum class SaveShape(val label: String) { PLUS("Plus"), HEART("Heart"), STAR("Star") }
+
+/** Where the shuffle and repeat buttons of Now Playing are. */
+enum class ModeButtons(val label: String) { BESIDE("Beside play"), BELOW("Bottom row"), OFF("Hidden") }
+
 /** How the pinned playlists at the top of Home are drawn. */
 enum class ShortcutStyle(val label: String) { TILES("Tiles"), PILLS("Pills"), OUTLINE("Outline"), PLAIN("Plain") }
 
@@ -67,6 +73,9 @@ enum class CardSize(val label: String, val width: Dp) {
     /** The side of the square cover between the margins of 6 dp. */
     val cover: Dp get() = width - 12.dp
 }
+
+/** The cover at the top of an album, a playlist or Liked Songs in the Immersive structure. */
+enum class ListCover(val label: String) { CARD("Card"), FULL("Full width") }
 
 /** The choices for Home, Your Library and Now Playing that are neither colours, bars nor effects. */
 data class PageStyle(
@@ -103,6 +112,50 @@ data class PageStyle(
     val lyricColour: Int = PartColour.OWN,
     /** The colour of the buttons, a [PartColour]. */
     val buttonColour: Int = PartColour.OWN,
+    /** Whether the cover of Now Playing reaches from edge to edge and fades into the page, instead of a card. */
+    val coverFills: Boolean = false,
+    /** How much of such a cover fades, in percent of its height. */
+    val coverFade: Int = 45,
+    /** How far such a cover reaches behind the controls, in percent of their height. */
+    val coverReach: Int = 12,
+    /** Whether the top line of Now Playing is only a handle; its menu is then beside the title. */
+    val handle: Boolean = false,
+    /** Whether the buttons beside the title stand in circles. */
+    val roundButtons: Boolean = false,
+    /** The mark of the button that saves the song. */
+    val saveShape: SaveShape = SaveShape.PLUS,
+    /** Whether previous and next are two arrows each. */
+    val doubleArrows: Boolean = false,
+    /** Whether play, previous and next are larger. */
+    val largeButtons: Boolean = false,
+    /** Where shuffle and repeat are. */
+    val modes: ModeButtons = ModeButtons.BESIDE,
+    /** Whether there is a slider for the volume. */
+    val volume: Boolean = false,
+    /** Whether the quality is shown between the times instead of under the artist. */
+    val qualityBelow: Boolean = false,
+    /** Whether the time at the end of the seek bar is what is left of the song. */
+    val timeLeft: Boolean = false,
+    /** Whether the bottom line has only symbols, spread over its width. */
+    val iconRow: Boolean = false,
+    /** Whether the lyrics and the queue open inside Now Playing, between the title and the controls, instead of over it. */
+    val panels: Boolean = false,
+    /** Whether the controls leave a Canvas alone after a moment without a touch. */
+    val canvasAlone: Boolean = false,
+    /** How the pages of the app are built up. */
+    val structure: AppStructure = AppStructure.CLASSIC,
+    // The choices below belong to the Immersive structure.
+    /** The size of the large title of a page. */
+    val pageTitles: TitleSize = TitleSize.NORMAL,
+    val listCover: ListCover = ListCover.CARD,
+    /** Whether Play and Shuffle are two wide buttons instead of round ones. */
+    val wideButtons: Boolean = true,
+    /** Whether the rows of a list have a line between them. */
+    val rowLines: Boolean = true,
+    /** Whether the tabs and the mini player go into one line while a page is scrolled down. */
+    val foldBars: Boolean = true,
+    /** The entries at the top of Your Library in their order, as the list stores them; empty for the standard. */
+    val libraryEntries: String = "",
 ) : java.io.Serializable {
     /** The choices as text, for storing and for the editor's Undo. Choices left at their standard value are not written. */
     fun encode(): String {
@@ -135,12 +188,38 @@ data class PageStyle(
         put("lyric_font", lyricFont, standard.lyricFont)
         put("lyric_colour", lyricColour, standard.lyricColour)
         put("button_colour", buttonColour, standard.buttonColour)
+        put("cover_fills", coverFills, standard.coverFills)
+        put("cover_fade", coverFade, standard.coverFade)
+        put("cover_reach", coverReach, standard.coverReach)
+        put("handle", handle, standard.handle)
+        put("round_buttons", roundButtons, standard.roundButtons)
+        put("save_shape", saveShape, standard.saveShape)
+        put("double_arrows", doubleArrows, standard.doubleArrows)
+        put("large_buttons", largeButtons, standard.largeButtons)
+        put("modes", modes, standard.modes)
+        put("volume", volume, standard.volume)
+        put("quality_below", qualityBelow, standard.qualityBelow)
+        put("time_left", timeLeft, standard.timeLeft)
+        put("icon_row", iconRow, standard.iconRow)
+        put("panels", panels, standard.panels)
+        put("canvas_alone", canvasAlone, standard.canvasAlone)
+        put("structure", structure, standard.structure)
+        put("page_titles", pageTitles, standard.pageTitles)
+        put("list_cover", listCover, standard.listCover)
+        put("wide_buttons", wideButtons, standard.wideButtons)
+        put("row_lines", rowLines, standard.rowLines)
+        put("fold_bars", foldBars, standard.foldBars)
+        put("library_entries", libraryEntries, standard.libraryEntries)
         return if (o.length() == 0) "" else o.toString()
     }
 
     companion object {
         /** Numbers of covers in a line that the grid view offers. */
         val COLUMNS = 2..5
+
+        /** The values [coverFade] and [coverReach] can have. */
+        val FADES = 10..100
+        val REACHES = 0..100
 
         /** Reads what [encode] wrote. Anything missing or unknown keeps its standard value. */
         fun decode(text: String?): PageStyle {
@@ -173,9 +252,39 @@ data class PageStyle(
                 lyricFont = o.optString("lyric_font", standard.lyricFont),
                 lyricColour = colour("lyric_colour"),
                 buttonColour = colour("button_colour"),
+                coverFills = o.optBoolean("cover_fills", standard.coverFills),
+                coverFade = o.optInt("cover_fade", standard.coverFade).coerceIn(FADES),
+                coverReach = o.optInt("cover_reach", standard.coverReach).coerceIn(REACHES),
+                handle = o.optBoolean("handle", standard.handle),
+                roundButtons = o.optBoolean("round_buttons", standard.roundButtons),
+                saveShape = choice("save_shape", SaveShape.entries, standard.saveShape),
+                doubleArrows = o.optBoolean("double_arrows", standard.doubleArrows),
+                largeButtons = o.optBoolean("large_buttons", standard.largeButtons),
+                modes = choice("modes", ModeButtons.entries, standard.modes),
+                volume = o.optBoolean("volume", standard.volume),
+                qualityBelow = o.optBoolean("quality_below", standard.qualityBelow),
+                timeLeft = o.optBoolean("time_left", standard.timeLeft),
+                iconRow = o.optBoolean("icon_row", standard.iconRow),
+                panels = o.optBoolean("panels", standard.panels),
+                canvasAlone = o.optBoolean("canvas_alone", standard.canvasAlone),
+                structure = choice("structure", AppStructure.entries, standard.structure),
+                pageTitles = choice("page_titles", TitleSize.entries, standard.pageTitles),
+                listCover = choice("list_cover", ListCover.entries, standard.listCover),
+                wideButtons = o.optBoolean("wide_buttons", standard.wideButtons),
+                rowLines = o.optBoolean("row_lines", standard.rowLines),
+                foldBars = o.optBoolean("fold_bars", standard.foldBars),
+                libraryEntries = o.optString("library_entries", standard.libraryEntries),
             )
         }
     }
+}
+
+/** How Home, Your Library, Search and the pages of albums, playlists and artists are built up. */
+enum class AppStructure(val title: String) {
+    CLASSIC("Classic"),
+
+    /** Large titles, a centred cover with Play and Shuffle below it, and plain rows with lines between them. */
+    IMMERSIVE("Immersive"),
 }
 
 /** Stores the [PageStyle] (preferences `spotishit_pages`) and shows it to the screens as Compose state. */

@@ -149,14 +149,15 @@ class ProviderOrderingStore(
 
     /**
      * The tier whose order applies at [qualityTier]. The listener arranges one order for playing
-     * compressed audio, that of High; Data saver asks the same sources for their small version.
+     * compressed audio, that of High; Data saver asks the same sources for their small version. The
+     * sources with Dolby Atmos are asked in the order of Lossless.
      */
-    private fun orderTier(capability: ProviderCapability, qualityTier: String?): String? =
-        if (capability == ProviderCapability.STREAM && qualityTier == PluginContract.Quality.DATA_SAVER) {
-            PluginContract.Quality.HIGH
-        } else {
-            qualityTier
-        }
+    private fun orderTier(capability: ProviderCapability, qualityTier: String?): String? = when {
+        capability != ProviderCapability.STREAM -> qualityTier
+        qualityTier == PluginContract.Quality.DATA_SAVER -> PluginContract.Quality.HIGH
+        qualityTier == PluginContract.Quality.ATMOS -> PluginContract.Quality.LOSSLESS
+        else -> qualityTier
+    }
 
     /**
      * Saves the sources asked at [qualityTier] for [capability] ([order]) together with the

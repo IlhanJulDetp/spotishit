@@ -83,6 +83,7 @@ object Customize {
         "decorations" -> Part.DECOR
         "buttons" -> Part.BUTTONS
         "cover" -> Part.COVER
+        "now-playing" -> Part.PLAYER_LAYOUT
         "title" -> Part.TITLE
         "lyrics" -> Part.LYRICS
         "home-layout" -> Part.LAYOUT

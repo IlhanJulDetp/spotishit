@@ -195,6 +195,37 @@ class DeskSoundScopeTest {
     }
 
     @Test
+    fun anEffectForAListIsKeptForTheListThatIsNamed() {
+        val other = "spotify:playlist:5Rrf7mqN8uus2AaQQQNdc1"
+        playFrom("playlist")
+        assertEquals("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", DeskSound.now(context).getString("list"))
+        DeskSound.take(context, "desk", sound(slow, "list").put("list", other))
+        assertEquals("1.0 all", heard())
+        val lists = DeskChoices.effects(context).getJSONObject("lists")
+        assertEquals(setOf(other), lists.keys().asSequence().toSet())
+        DeskSound.take(context, "desk", sound(none, "list").put("list", other).put("forget", true))
+        assertEquals(0, SpeedsAndEffects.savedSpeeds(context))
+    }
+
+    @Test
+    fun aSongThatTheComputerForgetsHasTheEffectOfItsListAgain() {
+        playFrom("playlist")
+        take(fast, "list")
+        take(slow, "song", a.spotifyTrackId)
+        DeskSound.take(context, "desk", sound(none, "song", a.spotifyTrackId).put("forget", true))
+        assertEquals("1.25 list", heard())
+        assertEquals(1, SpeedsAndEffects.savedSpeeds(context))
+    }
+
+    @Test
+    fun theComputerKnowsWhenTheChoicesOfSongsRest() {
+        take(slow, "song", b.spotifyTrackId)
+        assertFalse(DeskChoices.effects(context).getBoolean("rest"))
+        SpeedsAndEffects.setFx(context, true, SoundEffect.parse(SoundEffect.format(FloatArray(SoundEffect.SIZE).also { it[SoundEffect.SPEED] = 1.1f })))
+        assertEquals(true, DeskChoices.effects(context).getBoolean("rest"))
+    }
+
+    @Test
     fun aSongWithoutACatalogIdNamesNone() {
         state.updateQueue(listOf(song(1, "")))
         SpeedsAndEffects.setSpeed(context, 2, PlayingSong.now().track, null, 0.8f, 0.8f)

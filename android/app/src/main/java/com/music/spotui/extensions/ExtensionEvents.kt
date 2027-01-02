@@ -10,6 +10,7 @@
  */
 package com.music.spotui.extensions
 
+import com.music.spotui.data.entity.SongsModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,8 +40,12 @@ sealed interface ExtensionEvent {
         val extensionName: String,
     ) : ExtensionEvent
 
-    /** Emitted when playback stops after exhausting the available sources. */
-    data object PlaybackUnavailable : ExtensionEvent
+    /**
+     * Emitted when playback stops after exhausting the available sources. [reason] says why in the
+     * app's language, or is empty when no source gave one; [song] is the song, when its sources can be
+     * listed.
+     */
+    data class PlaybackUnavailable(val reason: String = "", val song: SongsModel? = null) : ExtensionEvent
 
     /**
      * Emitted instead of [PlaybackUnavailable] when the license service has declined Direct on
@@ -54,6 +59,12 @@ sealed interface ExtensionEvent {
      * stream, so an extension is what the listener needs.
      */
     data object NoSource : ExtensionEvent
+
+    /**
+     * Emitted instead of [PlaybackUnavailable] when Spotify no longer accepts the saved login: Direct
+     * and the extensions that use it cannot play until the listener logs in again.
+     */
+    data object SignedOut : ExtensionEvent
 
     /**
      * Emitted when Direct playback fails or is deferred because requests are temporarily

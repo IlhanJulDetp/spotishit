@@ -326,6 +326,9 @@ object StudioPrefs {
         edit.apply()
     }
 
+    /** Whether the controls leave the lyrics alone while music plays. */
+    fun controlsHide(context: Context): Boolean = getInt(prefs(context), "controls") == CONTROLS_AUTO
+
     /** The saved keep-screen-on choice, one of [AWAKE_OFF], [AWAKE_PLAYING] or [AWAKE_ALWAYS]. */
     @JvmStatic fun awakeMode(prefs: SharedPreferences): Int {
         migrateAwake(prefs)

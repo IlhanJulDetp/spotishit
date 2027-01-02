@@ -49,11 +49,15 @@ object AppExit {
      */
     internal fun hasOpenPage(manager: ActivityManager): Boolean = manager.appTasks.any { it.taskInfo.numActivities > 0 }
 
+    /** As above, for the app of [context]. */
+    fun hasOpenPage(context: Context): Boolean =
+        runCatching { hasOpenPage(context.getSystemService(ActivityManager::class.java)) }.getOrDefault(false)
+
     private fun close(context: Context) {
         val me = Process.myPid()
         val manager = context.getSystemService(ActivityManager::class.java)
         // The listener opened the app again within the wait: it stays.
-        if (runCatching { manager != null && hasOpenPage(manager) }.getOrDefault(false)) {
+        if (hasOpenPage(context)) {
             Log.i(TAG, "opened again before closing; the app stays")
             return
         }

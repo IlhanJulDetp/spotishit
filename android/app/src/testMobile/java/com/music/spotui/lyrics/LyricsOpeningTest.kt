@@ -16,6 +16,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import com.music.spotui.cache.BackgroundBudget
 import com.music.spotui.lyrics.studio.StudioLyricsView
 import com.music.spotui.lyrics.studio.StudioUiState
 import com.music.spotui.runLeftoverComposeWork
@@ -49,6 +50,8 @@ class LyricsOpeningTest {
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(FRAME_MS))
         runLeftoverComposeWork()
+        // A computer with four cores counts as a phone with little power, which shows the card later.
+        ReflectionHelpers.setStaticField(BackgroundBudget::class.java, "lowEnd", false)
         SpicyPerformance.foreground(true)
         SpicyData.sources = OneExtension()
         controller = Robolectric.buildActivity(PictureActivity::class.java).setup()
@@ -58,6 +61,7 @@ class LyricsOpeningTest {
 
     @After
     fun closePage() {
+        ReflectionHelpers.setStaticField(BackgroundBudget::class.java, "lowEnd", null)
         controller.pause().stop().destroy()
         SpicyData.sources = LyricsSources()
         SpicyPerformance.foreground(false)

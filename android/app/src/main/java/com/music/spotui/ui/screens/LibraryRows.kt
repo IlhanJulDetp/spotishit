@@ -128,6 +128,7 @@ fun LibraryGridCard(
     editing: Boolean = false,
     /** True for the first entry, whose cover the Customize editor offers for a tap. */
     first: Boolean = false,
+    columns: Int = PageStyles.current.columns,
 ) {
     val pinned = isPinnedItem(item)
     AnimatedPressable(
@@ -140,7 +141,6 @@ fun LibraryGridCard(
     ) {
         Column(Modifier.fillMaxWidth()) {
             val style = PageStyles.current
-            val columns = style.columns
             LibraryArtwork(
                 item,
                 Modifier.fillMaxWidth().aspectRatio(1f).then(if (first) Modifier.customizePart(Part.LIBRARY_COVERS) else Modifier),

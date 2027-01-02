@@ -167,6 +167,9 @@ class LikedSongsViewModel @Inject constructor(
         currentSongState.replaceQueueByUser(songs, SpotifyPlaybackContext.likedSongs())
     }
 
+    /** Whether the music plays from Liked Songs; see [CurrentSongState.playsFrom]. */
+    fun playsFrom(songs: List<SongsModel>): Boolean = currentSongState.playsFrom(songs, SpotifyPlaybackContext.likedSongs())
+
     /** Keeps the queue when it plays from [songs] already; see [CurrentSongState.continueList]. */
     fun continueList(songs: List<SongsModel>) = currentSongState.continueList(songs, SpotifyPlaybackContext.likedSongs())
 

@@ -258,8 +258,9 @@ class BundleExtensionStore internal constructor(
         ExtensionRepository.namedIn(origin)?.let { finder?.downloads(it) }
 
     override suspend fun install(id: String): Boolean {
-        val found = finder?.found?.firstOrNull { it.id == id }
-        if (found != null && state.value.found.any { it.id == id }) {
+        val page = state.value.found.firstOrNull { it.id == id }?.origin
+        val found = page?.let { finder?.found?.firstOrNull { it.repository.page == page } }
+        if (found != null) {
             externalInstalls.openFound(found)
             return false
         }

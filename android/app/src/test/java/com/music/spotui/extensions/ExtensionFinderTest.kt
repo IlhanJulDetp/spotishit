@@ -14,6 +14,8 @@ import android.app.Application
 import com.music.spotui.orpheon.OrpheonManifest
 import com.music.spotui.orpheon.OrpheonPackage
 import com.music.spotui.orpheon.OrpheonPackageStore
+import com.music.spotui.orpheon.OrpheonRuntime
+import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.ui.extensions.storeListings
 import com.music.spotui.ui.extensions.toDiscover
 import java.io.File
@@ -22,7 +24,9 @@ import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +91,71 @@ class ExtensionFinderTest {
         nowMs += 7 * 3_600_000L
         next.refresh(emptyList(), everything = true)
         assertEquals(listOf("orpheon.org.example.b"), next.found.map { it.id })
+    }
+
+    @Test
+    fun `new and changed repositories are found within minutes`() = runBlocking {
+        web[GITLAB] = "[]"
+        web[CODEBERG] = """{"data":[]}"""
+        for (app in listOf("orpheon", "myspoti", "revera", "spotishit")) web[named(app)] = """{"items":[]}"""
+        web[GITHUB] = """{"items":[${repo("one/a", 1, 5)}]}"""
+        web["https://raw.githubusercontent.com/one/a/HEAD/manifest.json"] = manifest(1, "1.0.0")
+        val finder = finder()
+        finder.refresh(emptyList(), everything = true)
+        assertEquals(listOf("1.0.0"), finder.found.map { it.manifest.version })
+
+        // Without the topic, but named as an extension; the template and a page without a manifest are none.
+        web[named("revera")] = """{"items":[${repo("two/b", 2, 0)},${repo("two/site", 3, 9)},""" +
+            repo("two/template", 4, 9).replaceFirst("{", "{\"is_template\":true,") + "]}"
+        web["https://raw.githubusercontent.com/two/b/HEAD/manifest.json"] = manifest(1, "1.0.0", id = "org.example.b")
+        web["https://raw.githubusercontent.com/two/template/HEAD/manifest.json"] = manifest(1, "1.0.0", id = "org.example.template")
+        finder.refresh(emptyList(), everything = true)
+        assertEquals("searched a moment ago", 1, finder.found.size)
+        nowMs += 11 * 60_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals(listOf(ID, "org.example.b"), finder.found.map { it.manifest.id })
+
+        // One that says it did not change is read again after six hours, one that changed at once.
+        web["https://raw.githubusercontent.com/one/a/HEAD/manifest.json"] = manifest(2, "1.1.0")
+        nowMs += 11 * 60_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals("1.0.0", finder.found.first().manifest.version)
+        web[GITHUB] = """{"items":[${repo("one/a", 1, 5).replace("T10:", "T11:")}]}"""
+        nowMs += 11 * 60_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals("1.1.0", finder.found.first().manifest.version)
+        web["https://raw.githubusercontent.com/one/a/HEAD/manifest.json"] = manifest(3, "1.2.0")
+        nowMs += 7 * 3_600_000L
+        finder.refresh(emptyList(), everything = true)
+        assertEquals("1.2.0", finder.found.first().manifest.version)
+    }
+
+    @Test
+    fun `two extensions with the same id are both offered`() = runBlocking {
+        web[GITHUB] = """{"items":[${repo("one/a", 1, 2)},${repo("two/b", 2, 0)},${repo("three/fork", 3, 0)}]}"""
+        web["https://raw.githubusercontent.com/one/a/HEAD/manifest.json"] = manifest(1, "1.0.0")
+        web["https://raw.githubusercontent.com/two/b/HEAD/manifest.json"] = manifest(7, "3.0.0").replace("Sample", "Other")
+        web["https://raw.githubusercontent.com/three/fork/HEAD/manifest.json"] = manifest(1, "1.0.0")
+        val host = PluginHost(app)
+        OrpheonRuntime.initialize(app, host)
+        val store = BundleExtensionStore(app, hostProvider = { host }, chartsEnabled = false, finder = finder())
+        suspend fun rows(expected: List<String>) =
+            withTimeout(20_000L) { store.state.first { state -> state.found.map { it.id } == expected } }.found
+
+        store.refreshCatalog(force = false)
+        val first = rows(listOf("orpheon.$ID", "orpheon.$ID@two/b"))
+        assertEquals(listOf("Sample", "Other"), first.map { it.name })
+
+        // The one that is installed has the id, and the other one can still be chosen.
+        val zip = File(app.cacheDir, "same-id.zip").also { zip(it, manifest(7, "3.0.0").replace("Sample", "Other")) }
+        OrpheonRuntime.install(zip, "address:https://github.com/two/b").getOrThrow()
+        try {
+            val after = rows(listOf("orpheon.$ID@one/a", "orpheon.$ID"))
+            assertEquals(listOf(ExtensionPhase.NotInstalled(true), ExtensionPhase.Installed), after.map { it.phase })
+        } finally {
+            OrpheonRuntime.remove(ID)
+            host.close()
+        }
     }
 
     @Test
@@ -186,17 +255,22 @@ class ExtensionFinderTest {
 
     private fun install(source: String): OrpheonPackage {
         val zip = File(app.cacheDir, "found-test.zip")
-        ZipOutputStream(zip.outputStream()).use { out ->
-            for ((name, text) in listOf("manifest.json" to manifest(1, "1.0.0"), "main.js" to "//")) {
-                out.putNextEntry(ZipEntry(name))
-                out.write(text.toByteArray())
-                out.closeEntry()
-            }
-        }
+        zip(zip, manifest(1, "1.0.0"))
         return packages.installZip(zip, source).getOrThrow()
     }
 
+    private fun zip(file: File, manifest: String) = ZipOutputStream(file.outputStream()).use { out ->
+        for ((name, text) in listOf("manifest.json" to manifest, "main.js" to "//")) {
+            out.putNextEntry(ZipEntry(name))
+            out.write(text.toByteArray())
+            out.closeEntry()
+        }
+    }
+
     private companion object {
+        fun named(app: String) =
+            "https://api.github.com/search/repositories?q=$app+extension+in:name,description,topics+fork:true+archived:false&sort=updated&order=desc&per_page=100"
+
         const val ID = "org.example.a"
         const val DOWN = "down"
         const val GITHUB = "https://api.github.com/search/repositories?q=topic:myspoti-extension+fork:true+archived:false&sort=updated&order=desc&per_page=100"

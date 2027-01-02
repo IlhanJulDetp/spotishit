@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
@@ -112,6 +113,7 @@ internal fun PlayerLayers(
     inPane: Boolean,
     lowEndDevice: Boolean,
     alone: Boolean,
+    panels: PlayerPanels,
 ) {
     // On slow phones the animated backdrop is built after the opening transition has run.
     var backdropReady by remember { mutableStateOf(!lowEndDevice) }
@@ -143,7 +145,16 @@ internal fun PlayerLayers(
             if (beside) Box(Modifier.fillMaxSize().background(CanvasShade))
         }
     }
-    if (stage.showing || stage.leaving) Box(Modifier.fillMaxSize().background(if (beside) StatusShade else CanvasShade))
+    if (stage.showing || stage.leaving) {
+        if (beside || !PageStyles.current.canvasAlone) {
+            Box(Modifier.fillMaxSize().background(if (beside) StatusShade else CanvasShade))
+        } else {
+            // The video is left as it is but for the lines on it; without the controls only the title is.
+            Box(Modifier.fillMaxSize().background(StatusShade))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - panels.away.value }.background(ControlsShade))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = panels.away.value }.background(TitleShade))
+        }
+    }
     val living = backdropReady && ground.style == PlayerBackdrop.LIVING &&
         (stage.cover || (stage.showing && stage.veiled && stage.coverSeen.value))
     if (living) {
@@ -154,9 +165,32 @@ internal fun PlayerLayers(
     if (stage.mounted && stage.veiled && !living && ground.style != PlayerBackdrop.BLUR) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = stage.veil.value }.then(ground.still))
     }
+    // An open panel has the colours of the cover below it instead of a video.
+    val panel by remember(panels) { derivedStateOf { panels.opened.value > 0f } }
+    if (panel && (stage.showing || stage.leaving)) {
+        val over = Modifier.fillMaxSize().graphicsLayer { alpha = panels.opened.value }
+        if (ground.style == PlayerBackdrop.BLUR) BlurredCover(cover, ground.page, reach = 1f, over) else Box(over.then(ground.still))
+    }
 }
 
 private val StatusShade = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 0.16f to Color.Transparent)
+
+/** Below the title, the seek bar and the buttons, and nothing above them. */
+private val ControlsShade = Brush.verticalGradient(
+    0.38f to Color.Transparent,
+    0.46f to Color.Black.copy(alpha = 0.10f),
+    0.54f to Color.Black.copy(alpha = 0.28f),
+    0.64f to Color.Black.copy(alpha = 0.48f),
+    1f to Color.Black.copy(alpha = 0.76f),
+)
+
+/** Below the title alone, at the lower edge. */
+private val TitleShade = Brush.verticalGradient(
+    0.66f to Color.Transparent,
+    0.78f to Color.Black.copy(alpha = 0.14f),
+    0.88f to Color.Black.copy(alpha = 0.40f),
+    1f to Color.Black.copy(alpha = 0.66f),
+)
 
 /** Dark enough behind the title and the times for a white video. */
 private val CanvasShade = Brush.verticalGradient(

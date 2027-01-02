@@ -59,7 +59,7 @@ final class PlaybackPage {
         settings.row(
                 SoundIcons.CELL, QualityPages.DATA_PAGE, mode, () -> quality.dataMode("Playback"));
         // The two Spotify playback switches ("Stream from Spotify", "Spotify before other
-        // sources"). The second one changes the source orders, which the quality rows above name.
+        // sources"). The second one changes the source orders.
         ProtectedSettings.append(context, content, () -> {
             settings.stayInPlace();
             open();
@@ -76,7 +76,7 @@ final class PlaybackPage {
     }
 
     private void qualityRow(int icon, String key, String heading) {
-        settings.row(icon, heading, quality.summary(key), () -> quality.choices(key, heading));
+        settings.row(icon, heading, quality.name(key), () -> quality.choices(key, heading));
     }
 
     private void appendPlaybackSwitches() {

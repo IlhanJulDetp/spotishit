@@ -64,6 +64,8 @@ import com.music.spotui.lyrics.SpicyNotification
 import com.music.spotui.play.LikeBus
 import com.music.spotui.play.ListEnd
 import com.music.spotui.play.PreviousSong
+import com.music.spotui.power.AppExit
+import com.music.spotui.power.CloseAfterPause
 import com.music.spotui.stream.Controls
 import com.music.spotui.stream.CrossfadeStart
 import com.music.spotui.stream.PlaybackCommands
@@ -459,9 +461,10 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
     private fun followPlayState() {
         serviceScope.launch {
             snapshotFlow { currentSongState.playingState.value }
-                .collect {
+                .collect { playing ->
                     com.music.spotui.lockscreen.LockGlowPublisher.playbackChanged()
                     ForegroundWatch.playbackChanged()
+                    closeAfterPause.playbackChanged(playing)
                     // The listening samplers stop while nothing plays; this starts them again.
                     com.music.spotui.replay.PlaybackObserver.poke()
                     com.music.spotui.play.PlayHistory.playbackChanged()
@@ -1528,24 +1531,39 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
     /** True once the listener swiped the app away and the app is closing (see [onTaskRemoved]). */
     private var closingCompletely = false
 
+    /** Closes the app a while after a pause when it was swiped away while music played. */
+    private val closeAfterPause by lazy {
+        CloseAfterPause(this) { if (!isInUse() && !playsHere() && !AppExit.hasOpenPage(this)) closeCompletely() }
+    }
+
     /**
      * The listener swiped Spotishit away from the recent apps. Music that plays on this phone goes
-     * on, with its notification. While it is paused, the app closes completely: the position is
-     * saved, the service and its session end, and the app's processes exit, so nothing keeps
-     * working in the background. The app also stays while a car shows the session or the sound
+     * on, with its notification, and the app closes when it has been paused for a while. While it is
+     * paused, the app closes completely. The app also stays while a car shows the session or the sound
      * plays on another device (a TV, a speaker or a watch), because the phone's app list is then not what
      * the listener is closing.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val remote = com.music.spotui.tvsync.TvCast.active || com.music.spotui.cast.SpeakerCast.active ||
-            com.music.spotui.wear.WearHook.watchPlays()
-        if (carActive || remote) {
-            super.onTaskRemoved(rootIntent)
-            return
+        when {
+            isInUse() -> super.onTaskRemoved(rootIntent)
+            playsHere() -> closeAfterPause.swipedAway()
+            else -> closeCompletely()
         }
-        // Another Spotify device that is only shown here needs no app.
-        val plays = SongPlayer.playingOrStarting() || SongPlayer.isBufferingOrLoading()
-        if (plays && !com.music.spotui.connect.RemoteFollow.live) return
+    }
+
+    /** Whether a car shows the session or the sound plays on another device. */
+    private fun isInUse(): Boolean = carActive || com.music.spotui.tvsync.TvCast.active ||
+        com.music.spotui.cast.SpeakerCast.active || com.music.spotui.wear.WearHook.watchPlays()
+
+    /** Whether music plays or loads on this phone. Another Spotify device that is only shown here needs no app. */
+    private fun playsHere(): Boolean =
+        (SongPlayer.playingOrStarting() || SongPlayer.isBufferingOrLoading()) && !com.music.spotui.connect.RemoteFollow.live
+
+    /**
+     * Saves the position and ends the service, its session and the app's processes, so nothing keeps
+     * working in the background.
+     */
+    private fun closeCompletely() {
         closingCompletely = true
         // Another Spotify device that is only shown here plays on.
         com.music.spotui.connect.RemoteFollow.release()
@@ -1553,7 +1571,7 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         com.music.spotui.di.ResumePoint.saveNow()
         pauseAllPlayersAndStopSelf()
         // A controller that stays bound keeps the service from stopping; the app closes anyway.
-        com.music.spotui.power.AppExit.closeAfterStop(applicationContext, delayMs = 2_500L)
+        AppExit.closeAfterStop(applicationContext, delayMs = 2_500L)
     }
 
     override fun onDestroy() {
@@ -1576,6 +1594,7 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         strayWebAudio.cancel()
         SpicyNotification.detach(this)
         ForegroundWatch.detach(this)
+        closeAfterPause.stop()
         spotifyShuffleSuccessorFallback?.cancel()
         spotifyShuffleSuccessorFallback = null
         serviceScope.cancel()
@@ -1609,6 +1628,6 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         bitmapLoaderExecutor?.shutdown()
         bitmapLoaderExecutor = null
         super.onDestroy()
-        if (closingCompletely) com.music.spotui.power.AppExit.closeAfterStop(applicationContext)
+        if (closingCompletely) AppExit.closeAfterStop(applicationContext)
     }
 }

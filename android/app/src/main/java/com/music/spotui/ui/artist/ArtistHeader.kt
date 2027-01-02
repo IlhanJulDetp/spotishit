@@ -82,9 +82,14 @@ import androidx.core.graphics.ColorUtils
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.GlassBackdrop
 import com.music.spotui.ui.components.LeanArtwork
 import com.music.spotui.ui.components.TITLE_FROM
 import com.music.spotui.ui.components.TITLE_TO
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ImmersiveArtistBar
+import com.music.spotui.ui.immersive.Segments
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.PageGrey
 import com.music.spotui.ui.theme.ZiroRed
@@ -243,11 +248,14 @@ internal fun ArtistTitle(name: String, verified: Boolean, width: Int, room: Int,
                 laid.lineCount <= 2 && laid.size.height <= room && laid.multiParagraph.minIntrinsicWidth <= width
             } ?: sized(NameSizes.last())
     }
-    Column(modifier.padding(horizontal = 16.dp)) {
+    // The Immersive structure has the name in the middle, where the photo has faded into the page.
+    val own = immersive
+    Column(if (own) modifier.fillMaxWidth().padding(horizontal = 16.dp) else modifier.padding(horizontal = 16.dp), horizontalAlignment = if (own) Alignment.CenterHorizontally else Alignment.Start) {
         Text(
             Lang.name(name),
             style = style,
-            color = Color.White,
+            textAlign = if (own) TextAlign.Center else null,
+            color = if (own) ZiroTextPrimary else Color.White,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },
@@ -279,14 +287,15 @@ private fun VerifiedRow(onClick: () -> Unit) {
             .clickable(role = Role.Button, onClick = onClick)
             .padding(end = 8.dp),
     ) {
-        VerifiedMark(size = 16.dp, label = null, overPhoto = true)
-        Text("Verified by Spotify", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+        VerifiedMark(size = 16.dp, label = null, overPhoto = !immersive)
+        Text("Verified by Spotify", color = if (immersive) ZiroTextPrimary else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
     }
 }
 
 /** The bar at the top of an artist's page: Back, the small name once the large one is gone, and the dots. */
 @Composable
-internal fun ArtistBar(name: String, color: Color, places: HeaderPlaces, onBack: () -> Unit, onMenu: (() -> Unit)?) {
+internal fun ArtistBar(name: String, color: Color, places: HeaderPlaces, onBack: () -> Unit, onMenu: (() -> Unit)?, glass: GlassBackdrop? = null) {
+    if (immersive) return ImmersiveArtistBar(name, glass, places, onBack, onMenu)
     val status = with(LocalDensity.current) { places.bar.toDp() } - BarHeight
     val covers by remember(places) { derivedStateOf { places.height > 0 && places.scroll >= places.nameTop } }
     val shown by animateFloatAsState(if (covers) 1f else 0f, tween(90, easing = LinearEasing), label = "bar")
@@ -358,7 +367,8 @@ internal fun ArtistTabs(names: List<String>, chosen: Int, places: HeaderPlaces, 
             .heightIn(min = TabHeight)
             .drawBehind { if (places.height - places.scroll <= places.bar) drawRect(AppBackground) },
     ) {
-        Row(Modifier.insidePage().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (immersive) Segments(names, chosen, onChoose, Modifier.insidePage().padding(horizontal = Gutter))
+        else Row(Modifier.insidePage().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             names.forEachIndexed { index, name -> Tab(name, index == chosen) { onChoose(index) } }
         }
     }

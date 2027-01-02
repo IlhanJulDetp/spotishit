@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.music.spotui.cast.CastDevice
 import com.music.spotui.cast.CastChannel
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.runLeftoverComposeWork
 import com.music.spotui.ui.PageRendererGoneTest
 import java.time.Duration
@@ -89,6 +90,9 @@ class ConnectSheetTest {
 
     private fun show(devices: List<ConnectDevice>, check: (View, List<SemanticsNode>) -> Unit) {
         runLeftoverComposeWork()
+        // The sheet also says when Spotify refused a login, which a test before this one may have left behind.
+        SpotifyTokenProvider.beginSessionChange()
+        SpotifyTokenProvider.endSessionChange()
         val controller = Robolectric.buildActivity(PageRendererGoneTest.PictureActivity::class.java).setup()
         val picker = ConnectPicker(controller.get()) {}
         picker.show(devices)

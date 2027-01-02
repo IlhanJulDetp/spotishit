@@ -56,7 +56,7 @@ class ExtensionChartsTest {
     @Test
     fun theReportCarriesOnlyTheInstanceTheAppAndTheIds() {
         val body = JSONObject(ExtensionCharts.inventoryBody("ab".repeat(16), "spotishit-" + "9".repeat(40), listOf("com.a", "com.b")))
-        assertEquals(setOf("instance", "app", "installed"), body.keys().asSequence().toSet())
+        assertEquals(setOf("instance", "app", "installed", "proven"), body.keys().asSequence().toSet())
         assertEquals("ab".repeat(16), body.getString("instance"))
         assertEquals(32, body.getString("app").length)
         assertEquals(listOf("com.a", "com.b"), (0 until 2).map { body.getJSONArray("installed").getString(it) })

@@ -28,6 +28,7 @@ import com.music.spotui.stream.PlaybackQueue
 import com.music.spotui.stream.PlayerContextLink
 import com.music.spotui.stream.QueueActions
 import com.music.spotui.ui.navigation.Routes
+import com.music.spotui.ui.navigation.albumRoute
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -431,6 +432,34 @@ class QueueContinuityTest {
 
         state.replaceQueueByUser(similar)
         assertFalse(state.isRecommended(similar[0].id))
+    }
+
+    /** Two lists can share a song: only the page of the list that was started shows Pause. */
+    @Test
+    fun aListPlaysOnlyWhenItWasStarted() {
+        val one = SpotifyPlaybackContext("playlist", "37i9dQZF1DXcBWIGoYBM5M")
+        val two = SpotifyPlaybackContext("playlist", "37i9dQZF1DX0XUsuxWHRQd")
+        val list = songs(3)
+        val other = listOf(list[0]) + songs(2, first = 20)
+        state.replaceQueueByUser(list, one)
+        state.updateSongState("", list[0].title, list[0].singer, true, list[0].id, 0, "")
+        assertTrue(state.playsFrom(list, one))
+        assertFalse(state.playsFrom(other, two))
+        assertFalse("the song's album", state.playsFrom(other, list = PhoneList("Album", albumRoute("Album", "Artist 0", "", "1"))))
+
+        // A list of the phone is known by its page.
+        val album = PhoneList("Album", albumRoute("Album", "Artist 0", "", "1"))
+        start(list, 0)
+        state.nameStartedList(album)
+        assertTrue(state.playsFrom(list, list = album))
+        assertFalse(state.playsFrom(list, one))
+        assertFalse(state.playsFrom(other, list = PhoneList("Album", albumRoute("Album", "Artist 0", "", "2"))))
+
+        // Nothing is known of this queue, so its songs tell.
+        start(list, 0)
+        assertTrue(state.playsFrom(list, one))
+        assertFalse(state.playsFrom(other, two))
+        assertFalse("none of its songs plays", state.playsFrom(other.drop(1), two))
     }
 
     @Test

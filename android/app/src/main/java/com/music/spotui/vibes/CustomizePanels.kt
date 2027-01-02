@@ -126,6 +126,7 @@ internal fun PartPanel(part: Part, editor: Editor) {
                 Part.LIBRARY_COVERS -> CoverShapes(editor, palette, "Shape", PageStyles.current.libraryCovers) { shape -> { it.copy(libraryCovers = shape) } }
                 Part.LIBRARY_TOP -> LibraryTopChoices(editor, palette)
                 Part.LIBRARY_BACKDROP -> LibraryBackdropChoices(editor, palette)
+                Part.PLAYER_LAYOUT -> PlayerLayoutChoices(editor, palette)
                 Part.BACKDROP -> BackdropChoices(editor, palette)
                 Part.COVER -> CoverChoices(editor, palette)
                 Part.TITLE -> TitleChoices(editor)
@@ -550,7 +551,9 @@ private fun LibraryLayoutChoices(editor: Editor, palette: IntArray) {
     val context = LocalContext.current
     val s = PageStyles.current
     val grid = PageStyles.grid
-    Spacer(Modifier.height(12.dp))
+    StructureChoices(editor, palette)
+    if (s.structure == AppStructure.IMMERSIVE) ImmersiveChoices(editor, palette)
+    Section(editor, "Layout")
     Pick(listOf(false, true), grid, { if (it) "Grid" else "List" }) { v -> editor.change { PageStyles.setGrid(context, v) } }
     // Only the choices of the view that shows are listed, since the others would change nothing above.
     if (grid) {
@@ -721,10 +724,69 @@ private fun BackdropChoices(editor: Editor, palette: IntArray) {
     }
 }
 
+/** The ready-made looks of Now Playing, and the parts of its layout that no other panel has. */
+@Composable
+private fun PlayerLayoutChoices(editor: Editor, palette: IntArray) {
+    val s = PageStyles.current
+    val song = rememberSongColour()
+    val chosen = remember(editor.ui.revision, s) { PlayerLook.ALL.indexOfFirst { it.inUse() } }
+    Section(editor, "Style")
+    ChoiceRow(PlayerLook.ALL, initial = chosen.coerceAtLeast(0)) { look ->
+        ChoiceTile(Lang.t(look.name), PlayerLook.ALL.indexOf(look) == chosen, onClick = { editor.change { look.apply(editor.context) } }, width = 76.dp, height = 134.dp, fill = Color(palette[0])) {
+            Canvas(Modifier.fillMaxSize()) { drawPlayerLook(look.page, look.button, song, Color(palette[6]), Color(palette[0])) }
+        }
+    }
+    Section(editor, "Shuffle and repeat")
+    Pick(ModeButtons.entries, s.modes, { it.label }) { place -> editor.pages { it.copy(modes = place) } }
+    Spacer(Modifier.height(14.dp))
+    KitGroup {
+        SwitchRow(Lang.t("Handle at the top"), null, s.handle) { on -> editor.pages { it.copy(handle = on) } }
+        RowDivider()
+        SwitchRow(Lang.t("Symbols at the bottom"), null, s.iconRow) { on -> editor.pages { it.copy(iconRow = on) } }
+        RowDivider()
+        SwitchRow(Lang.t("Volume slider"), null, s.volume) { on -> editor.pages { it.copy(volume = on) } }
+        RowDivider()
+        SwitchRow(Lang.t("Quality under the seek bar"), null, s.qualityBelow) { on -> editor.pages { it.copy(qualityBelow = on) } }
+        RowDivider()
+        SwitchRow(Lang.t("Time left"), null, s.timeLeft) { on -> editor.pages { it.copy(timeLeft = on) } }
+        RowDivider()
+        SwitchRow(Lang.t("Lyrics and queue in the player"), null, s.panels) { on -> editor.pages { it.copy(panels = on) } }
+        RowDivider()
+        SwitchRow(Lang.t("Hide controls on Canvas"), null, s.canvasAlone) { on -> editor.pages { it.copy(canvasAlone = on) } }
+    }
+}
+
+/** A slider for a value of the page styles in percent, shown on the app while the finger is still on it. */
+@Composable
+private fun Editor.PercentSlider(title: String, value: Int, range: IntRange, set: PageStyle.(Int) -> PageStyle) {
+    val span = range.last - range.first
+    fun at(fraction: Float) = range.first + (fraction * span).roundToInt()
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        KitSlider(
+            Lang.t(title), (value - range.first) / span.toFloat(), { "${at(it)}%" },
+            onMove = { PageStyles.draft(PageStyles.saved.set(at(it))) },
+            onFinished = { fraction -> pages { it.set(at(fraction)) } },
+        )
+    }
+}
+
 @Composable
 private fun CoverChoices(editor: Editor, palette: IntArray) {
     val v = Vibes.saved
     val s = PageStyles.current
+    // A record is always round and stays on its card.
+    val fills = s.coverFills && v.art != Art.VINYL
+    Section(editor, "Layout")
+    Pick(listOf(false, true), fills, { if (it) "Full width" else "Card" }) { full ->
+        editor.change {
+            if (full && v.art == Art.VINYL) Vibes.edit(editor.context) { it.copy(art = Art.STILL) }
+            PageStyles.edit(editor.context) { it.copy(coverFills = full) }
+        }
+    }
+    if (fills) {
+        editor.PercentSlider("Fade", s.coverFade, PageStyle.FADES) { copy(coverFade = it) }
+        editor.PercentSlider("Height", s.coverReach, PageStyle.REACHES) { copy(coverReach = it) }
+    }
     Section(editor, "While it plays")
     StillNote()
     WordChips(Art.entries, v.art, { Lang.t(it.label) }) { a ->
@@ -737,7 +799,7 @@ private fun CoverChoices(editor: Editor, palette: IntArray) {
         editor.vibes { it.copy(skip = k) }
         CustomizeMode.skipDemo++
     }
-    // A record is always round.
+    if (fills) return
     if (v.art != Art.VINYL) CoverShapes(editor, palette, "Shape", s.playerCover) { shape -> { it.copy(playerCover = shape) } }
     Section(editor, "Size")
     Pick(CoverSize.entries, s.coverSize, { it.label }) { size -> editor.pages { it.copy(coverSize = size) } }
@@ -800,6 +862,13 @@ private fun LikeChoices(editor: Editor, palette: IntArray) {
                 Canvas(Modifier.fillMaxSize()) { drawLikeEffect(effect, 0.42f, Color(palette[6]), Color(palette[8]), size.center, size.minDimension * 0.42f) }
             }
         }
+    }
+    val page = PageStyles.current
+    Section(editor, "Symbol")
+    Pick(SaveShape.entries, page.saveShape, { it.label }) { shape -> editor.pages { it.copy(saveShape = shape) } }
+    Spacer(Modifier.height(14.dp))
+    KitGroup {
+        SwitchRow(Lang.t("Round buttons"), null, page.roundButtons) { on -> editor.pages { it.copy(roundButtons = on) } }
     }
 }
 
@@ -966,6 +1035,12 @@ private fun ButtonChoices(editor: Editor) {
     }
     Section(editor, "Color")
     editor.PartColours(PageStyles.current.buttonColour, own = "Default") { copy(buttonColour = it) }
+    Section(editor, "Size")
+    KitGroup {
+        SwitchRow(Lang.t("Large buttons"), null, PageStyles.current.largeButtons) { on -> editor.pages { it.copy(largeButtons = on) } }
+        RowDivider()
+        SwitchRow(Lang.t("Double arrows"), null, PageStyles.current.doubleArrows) { on -> editor.pages { it.copy(doubleArrows = on) } }
+    }
     Section(editor, "Play and pause")
     WordChips(Glyph.entries, s.glyph, { Lang.t(it.label) }) { v ->
         editor.vibes { it.copy(glyph = v) }

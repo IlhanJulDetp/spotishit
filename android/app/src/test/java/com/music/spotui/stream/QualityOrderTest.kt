@@ -83,7 +83,7 @@ class QualityOrderTest {
     @Test
     fun withoutAPluginHostThereIsNoOrderToShowOrChange() {
         assertTrue(QualityOrder.rows(context, false, PluginContract.Quality.HIGH).isEmpty())
-        assertEquals(null, QualityOrder.first(context, true, PluginContract.Quality.LOSSLESS))
+        assertTrue(QualityOrder.rows(context, true, PluginContract.Quality.LOSSLESS).isEmpty())
         assertFalse(QualityOrder.move(context, false, PluginContract.Quality.HIGH, 0, 1))
         assertFalse(QualityOrder.directFirst(context))
         QualityOrder.setDirectFirst(context, true)

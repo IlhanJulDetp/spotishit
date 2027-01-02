@@ -30,6 +30,9 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.play.LikeBus
 import com.music.spotui.stream.ProviderBridge
 import com.music.spotui.update.NetworkNotice
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
@@ -57,8 +60,11 @@ internal fun likedSongs(context: Context): Flow<Response<List<SongsModel>>> = fl
         if (cached == null) emit(Response.Error("Spotify not authenticated"))
         return@flow
     }
-    if (cached != null && !outdated && !mayHaveChanged(account, cached)) return@flow
-    val load = LikedLoad(account, cached, known = cached?.takeUnless { outdated })
+    // The first rows of a list that was not read to its end, or the list of another language, are
+    // shown and then read in full, however well their beginning agrees with the library.
+    val whole = cached != null && (HomeCache.isComplete(HomeCache.LIKED_LIST, cached) || catalog.isLikedSongsComplete(account.key))
+    if (cached != null && whole && !outdated && !mayHaveChanged(account, cached)) return@flow
+    val load = LikedLoad(account, cached, known = cached?.takeIf { whole && !outdated }, growing = !whole)
     try {
         load.run(this)
     } finally {
@@ -100,13 +106,15 @@ private val SpotifyPaging<SpotifySavedTrack>.signature: String
     get() = items.firstOrNull().let { head -> "$total:${head?.track?.id.orEmpty()}:${head?.addedAt.orEmpty()}" }
 
 /**
- * One read of Liked Songs. The rows that have arrived are shown when no copy is stored ([cached]).
+ * One read of Liked Songs. While it is [growing], because the stored copy ([cached]) is missing or
+ * not the whole list, the rows that have arrived are shown as soon as there are more of them.
  * [known] is the stored copy whose end need not be requested when it has not changed.
  */
 private class LikedLoad(
     private val account: AccountRequest,
     private val cached: List<SongsModel>?,
     private val known: List<SongsModel>?,
+    private val growing: Boolean,
 ) {
     private val context = account.context
     private val load = TrackListLoad(account, StoredTrackList.LikedSongs)
@@ -135,30 +143,45 @@ private class LikedLoad(
     private suspend fun FlowCollector<Response<List<SongsModel>>>.showAll(first: SpotifyPaging<SpotifySavedTrack>) {
         if (!account.believesEmpty(HomeCache.LIKED_LIST_KEY, first.total == 0, stored = !cached.isNullOrEmpty())) return
         add(first, first.total)
-        if (cached == null) {
-            val loaded = merged()
-            // Shown before the checkpoint is written, so a slow write cannot delay the rows past
-            // an account change.
-            if (load.publishPartial(loaded)) emit(Response.Success(loaded))
-            if (account.isCurrent()) load.savePartial(loaded)
+        try {
+            if (growing) showLoaded()
+            readPagesAfter(first)
+        } finally {
+            // Loading stopped early (no connection, a failed page, or the screen was left): keep
+            // every row loaded so far for offline use.
+            if (growing && offset < first.total && songs.size > load.savedRows && account.isCurrent()) load.savePartial(merged())
         }
-        readPagesAfter(first)
-        if (!account.isCurrent()) return
-        if (offset >= first.total) showComplete(first.signature)
-        else if (cached == null) merged().let { if (it.size > load.savedRows) load.savePartial(it) }
+        if (account.isCurrent() && offset >= first.total) showComplete(first.signature)
     }
 
     private suspend fun FlowCollector<Response<List<SongsModel>>>.readPagesAfter(first: SpotifyPaging<SpotifySavedTrack>) {
         while (offset < first.total && offset > 0 && !NetworkNotice.isPoorOrOffline(context)) {
-            val page = catalogRequest(context) { Spotify.likedSongs(limit = PAGE, offset = offset) }.getOrNull()
-            if (page == null || page.consumedRows == 0 || !account.isCurrent()) return
-            add(page, first.total)
-            if (cached == null && offset < first.total) {
-                val loaded = merged()
-                if (load.publishPartial(loaded)) emit(Response.Success(loaded))
-                load.checkpoint(loaded)
+            // The next pages are requested together, a few at a time, and added in order, up to the
+            // first one that fails or that no longer starts where the rows end.
+            val offsets = (0 until PAGES_AT_ONCE).map { offset + it * PAGE }.filter { it < first.total }
+            for ((index, page) in pagesAt(offsets).withIndex()) {
+                if (offset != offsets[index]) break
+                if (page == null || page.consumedRows == 0 || !account.isCurrent()) return
+                add(page, first.total)
             }
+            if (growing && offset < first.total) showLoaded()
         }
+    }
+
+    private suspend fun pagesAt(offsets: List<Int>): List<SpotifyPaging<SpotifySavedTrack>?> = coroutineScope {
+        offsets.map { at ->
+            async { catalogRequest(context) { Spotify.likedSongs(limit = PAGE, offset = at) }.getOrNull() }
+        }.awaitAll()
+    }
+
+    /** Shows and saves the rows loaded so far, unless the copy on screen has more of them. */
+    private suspend fun FlowCollector<Response<List<SongsModel>>>.showLoaded() {
+        val loaded = merged()
+        if (!load.publishPartial(loaded)) return
+        // Shown before the checkpoint is written, so a slow write cannot delay the rows past an
+        // account change.
+        emit(Response.Success(loaded))
+        load.checkpoint(loaded)
     }
 
     /** Adds the songs of [page], and the rest of a list of [total] rows when the stored copy goes on in the same way. */

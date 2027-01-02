@@ -59,6 +59,7 @@ import com.music.spotui.ui.components.rememberDownloadedTrackIds
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIdsState
 import com.music.spotui.ui.components.themedBackground
 import com.music.spotui.ui.drive.rememberDriveList
+import com.music.spotui.ui.immersive.behindGlass
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.navigation.smartRoute
 import com.music.spotui.ui.screens.AddToPlaylistSheet
@@ -200,8 +201,8 @@ private fun SmartPlaylistPage(navController: NavController, playlist: SmartPlayl
     }
     FollowShuffle(player, shuffleMode)
     val currentId = player.currentSongId.value
-    val playing = player.currentSongPlayingState.value && songs.any { PlaybackTransitionGuard.isCurrent(it, currentId) }
     val source = PhoneList(playlist.name, smartRoute(id))
+    val playing = player.currentSongPlayingState.value && player.playsFrom(songs, source)
     val play: () -> Unit = { playOrToggleCollection(player, songs, source, context) }
     val facts = remember(songs) { factsOf(songs) }
 
@@ -230,7 +231,7 @@ private fun SmartPlaylistPage(navController: NavController, playlist: SmartPlayl
         },
     ) {
         LazyColumn(
-            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
             state = listState,
             contentPadding = pagePadding(bottom = bottomChromeInset() + 40.dp, toEdge = true),
         ) {

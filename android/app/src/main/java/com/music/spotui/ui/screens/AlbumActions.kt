@@ -43,7 +43,8 @@ internal class AlbumActions(
     private val model: AlbumViewModel,
     private val player: PlayerViewModel,
 ) {
-    private lateinit var album: ShownAlbum
+    lateinit var album: ShownAlbum
+        private set
     private lateinit var library: AlbumInLibrary
     private var savedIds: Set<Int>? = null
     private var skipUnavailable = false
@@ -61,7 +62,7 @@ internal class AlbumActions(
     /** Starts or pauses the album, as the play control of a playlist does ([PlaylistActions.play]). */
     fun play() {
         val songs = album.songs
-        val current = songs.any { PlaybackTransitionGuard.isCurrent(it, model.currentSongId.value) }
+        val current = model.playsFrom(songs)
         if (current) model.continueList(songs)
         if (current && model.currentSongPlayingState.value) {
             model.setPlaying(false)

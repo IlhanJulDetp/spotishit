@@ -93,6 +93,7 @@ import com.music.spotui.ui.components.SongMenuHost
 import com.music.spotui.ui.components.SongTapAskHost
 import com.music.spotui.ui.components.SpotuiProfileHub
 import com.music.spotui.ui.create.CreateFlowHost
+import com.music.spotui.ui.immersive.PlainTop
 import com.music.spotui.ui.radio.AddToRadioHost
 import com.music.spotui.ui.smart.SmartFlowHost
 import com.music.spotui.ui.extensions.ExtensionsViewModel
@@ -508,7 +509,7 @@ private fun StatusBarIcons(route: String?) {
             else -> null
         }
         in PLAIN_PAGES -> AppBackground
-        else -> null
+        else -> if (PlainTop.shown) AppBackground else null
     }
     val black = CustomizeMode.ui == null && !NowPlayingPane.fillsWindow && top != null && top.luminance() > 0.45f
     val window = generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.window ?: return

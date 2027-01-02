@@ -53,6 +53,7 @@ import com.music.spotui.ui.components.Loader
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.SongOptionsSheet
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.behindGlass
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.navigation.localAlbumRoute
 import com.music.spotui.ui.navigation.localArtistRoute
@@ -133,8 +134,8 @@ private fun LocalGroupPage(navController: NavController, group: LocalGroup, id: 
         mutableStateOf(SpotifyWebPlayer.spotifyShuffleMode.takeUnless { it == SpotifyShuffleMode.UNKNOWN } ?: SpotifyShuffleMode.OFF)
     }
     val currentId = playerViewModel.currentSongId.value
-    val playing = playerViewModel.currentSongPlayingState.value && songs.any { PlaybackTransitionGuard.isCurrent(it, currentId) }
     val list = PhoneList(group.title, route)
+    val playing = playerViewModel.currentSongPlayingState.value && playerViewModel.playsFrom(songs, list)
     val play: () -> Unit = { playOrToggleCollection(playerViewModel, songs, list, context) }
     val openArtist: () -> Unit = { navController.navigate(localArtistRoute(group.artist)) }
     val length = remember(songs) { listOf(songCount(songs.size), spotifyDurationText(songs)).filter { it.isNotBlank() }.joinToString(" • ") }
@@ -151,7 +152,7 @@ private fun LocalGroupPage(navController: NavController, group: LocalGroup, id: 
 
     Box(Modifier.fillMaxSize().themedBackground(AppBackground)) {
         LazyColumn(
-            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
             state = listState,
             contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
         ) {

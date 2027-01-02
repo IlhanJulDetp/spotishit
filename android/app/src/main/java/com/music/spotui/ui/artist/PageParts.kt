@@ -59,6 +59,9 @@ import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.ArtworkSkeleton
 import com.music.spotui.ui.components.LeanArtwork
 import com.music.spotui.ui.components.artworkSkeleton
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ShelfHeading
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.theme.PageGrey
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroTextPrimary
@@ -71,9 +74,13 @@ internal val AboveCards = 15.dp
 /** Headings are set a little tighter than running text. */
 internal val HeadingSpacing = (-0.01).em
 
+/** The gap between the edges of an artist's page and what it shows. */
+internal val PageGap: Dp get() = if (immersive) Gutter else 16.dp
+
 /** The heading of a section, with "Show all" at its end when [onShowAll] is given. */
 @Composable
 internal fun SectionHeading(title: String, above: Dp = AboveHeading, below: Dp = BelowHeading, onShowAll: (() -> Unit)? = null) {
+    if (immersive) return ShelfHeading(title, Modifier.padding(top = above - 10.dp, bottom = below - 10.dp), onOpen = onShowAll)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = above, end = 15.dp, bottom = below).heightIn(min = 24.dp),
@@ -117,7 +124,7 @@ internal fun CoverPicture(url: String, size: Dp, modifier: Modifier = Modifier, 
         requestBuilderTransform = LeanArtwork.transform,
         failure = placeholder(ArtworkSkeleton.failed),
         loading = placeholder(artworkSkeleton()),
-        modifier = modifier.size(size).clip(if (round) CircleShape else LookUi.round(4f)),
+        modifier = modifier.size(size).clip(if (round) CircleShape else LookUi.round(if (immersive) 8f else 4f)),
     )
 }
 
@@ -151,7 +158,7 @@ internal fun ChipRow(modifier: Modifier = Modifier, gap: Dp = 8.dp, content: @Co
     Row(
         horizontalArrangement = Arrangement.spacedBy(gap),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PageGap),
     ) { content() }
 }
 
@@ -216,4 +223,4 @@ internal fun PageCard(
 }
 
 /** The width of a card in a page [page] wide: two and a half of them show at once on a phone. */
-internal fun cardWidth(page: Dp): Dp = (page * 0.4f).coerceIn(132.dp, 180.dp)
+internal fun cardWidth(page: Dp): Dp = if (immersive) (page * 0.43f).coerceIn(140.dp, 200.dp) else (page * 0.4f).coerceIn(132.dp, 180.dp)

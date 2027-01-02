@@ -73,9 +73,9 @@ private const val YEAR = 4
  * The releases an artist's page shows for the chip [kind], or for "All" when it is null: the leading
  * ones, the latest of them first and then by popularity, and after them the newest of the others.
  */
-internal fun shownReleases(leading: List<AlbumsModel>, all: List<AlbumsModel>, kind: ReleaseKind?): List<AlbumsModel> {
+internal fun shownReleases(leading: List<AlbumsModel>, all: List<AlbumsModel>, kind: ReleaseKind?, count: Int = SHOWN_RELEASES): List<AlbumsModel> {
     val rows = (leading + all).distinctBy { it.spotifyId.ifEmpty { it.name } }
-    return (if (kind == null) rows else rows.filter { ReleaseKind.of(it) == kind }).take(SHOWN_RELEASES)
+    return (if (kind == null) rows else rows.filter { ReleaseKind.of(it) == kind }).take(count)
 }
 
 /** How many releases an artist's page lists before "See discography". */

@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,6 +62,12 @@ import com.music.spotui.ui.components.themedBackground
 import com.music.spotui.ui.create.CreateFlow
 import com.music.spotui.ui.drive.rememberDriveEntry
 import com.music.spotui.ui.drive.withDrive
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ImmersiveLibrary
+import com.music.spotui.ui.immersive.ImmersiveLibraryTop
+import com.music.spotui.ui.immersive.LibraryPlace
+import com.music.spotui.ui.immersive.ShelfHeading
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
@@ -120,7 +128,7 @@ private fun AccountLibrary(
     // An unsaved order exists only in this composition.
     HiddenUiRelease.KeepWhile(editing, "library order")
     // As in the official app, Back leaves a filter before it leaves the Library.
-    BackHandler(enabled = editing || view.filter != LibraryFilter.ALL) { if (editing) view.stopEditing() else view.clearFilter() }
+    BackHandler(enabled = editing || view.filter != LibraryFilter.ALL || immersive && view.everything) { if (editing) view.stopEditing() else if (immersive) view.toFront() else view.clearFilter() }
     val grid = PageStyles.grid
     val filter = view.filter
     val owner = view.owner
@@ -177,6 +185,29 @@ private fun AccountLibrary(
         Modifier.fillMaxSize().themedBackground(AppBackground),
     ) {
         LibraryAmbientBackdrop(remember(items) { items.firstNotNullOfOrNull { it.libraryCover() } })
+        if (view.front) {
+            val held = entries.mapTo(HashSet()) { it.spotifyId }
+            LibraryFront(
+                view = view,
+                navController = navController,
+                items = items,
+                places = buildSet {
+                    addAll(listOf(LibraryPlace.PLAYLISTS, LibraryPlace.ARTISTS, LibraryPlace.ALBUMS, LibraryPlace.LIKED, LibraryPlace.DOWNLOADED, LibraryPlace.SERVERS, LibraryPlace.CACHED, LibraryPlace.HISTORY))
+                    if (podcasts.isNotEmpty() || entries.any { SavedEpisodes.isList(it.spotifyId) }) add(LibraryPlace.PODCASTS)
+                    if (showLocal) add(LibraryPlace.LOCAL)
+                    if (tree.folders.isNotEmpty()) add(LibraryPlace.FOLDERS)
+                    if (HomeCache.DRIVE_ID in held) add(LibraryPlace.DRIVE)
+                },
+                anyDownloads = downloaded.isNotEmpty(),
+                failed = entriesResponse is Response.Error,
+                account = account,
+                onOpenAccount = { onOpenProfilePanel(account) },
+                onCreatePlaylist = { CreateFlow.openMenu(playlistNames(saved)) },
+                onRetry = viewModel::refresh,
+                onMenu = rememberLibraryMenu(menus, startReorder),
+            )
+            return@Box
+        }
         Column(Modifier.fillMaxSize().customizePart(Part.LIBRARY_BACKDROP).statusBarsPadding()) {
             LibraryTop(
                 view = view,
@@ -267,8 +298,14 @@ private fun LibraryTop(
     onCreatePlaylist: () -> Unit,
     onServers: () -> Unit,
 ) {
+    val own = immersive && !view.searchActive
     Column(Modifier.customizePart(Part.LIBRARY_TOP)) {
-        LibraryHeader(
+        if (own) ImmersiveLibraryTop(
+            title = Lang.t(if (view.filter == LibraryFilter.ALL) "Your Library" else view.filter.label),
+            onBack = view::toFront,
+            onSearch = { view.searchActive = true },
+            onCreate = onCreatePlaylist,
+        ) else LibraryHeader(
             account = account,
             searchActive = view.searchActive,
             query = view.query,
@@ -279,7 +316,7 @@ private fun LibraryTop(
             onCreatePlaylist = onCreatePlaylist,
         )
         AnimatedVisibility(
-            visible = !view.searchActive,
+            visible = !view.searchActive && (!own || view.filter == LibraryFilter.PLAYLISTS),
             enter = fadeIn(tween(220)) + expandVertically(tween(300)),
             exit = fadeOut(tween(120)) + shrinkVertically(tween(220)),
         ) {
@@ -322,6 +359,83 @@ private fun LibraryOrderRow(view: LibraryView, shows: List<ShowInfo>?, itemCount
     )
 }
 
+/** What a long press on an entry opens. */
+@Composable
+private fun rememberLibraryMenu(menus: LibraryMenus, onReorder: () -> Unit): (LibraryUiItem) -> Unit {
+    val haptics = LocalHapticFeedback.current
+    return {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        when (it) {
+            is LibraryUiItem.Folder -> FolderFlow.options(it.value.id, onReorder = onReorder)
+            is LibraryUiItem.Missing, is LibraryUiItem.AddPodcasts -> Unit
+            else -> menus.item = it
+        }
+    }
+}
+
+/** The front of the library in the Immersive structure: the [places] it leads to, what is pinned and the other entries as covers. */
+@Composable
+private fun LibraryFront(
+    view: LibraryView,
+    navController: NavController,
+    items: List<LibraryUiItem>,
+    places: Set<LibraryPlace>,
+    anyDownloads: Boolean,
+    failed: Boolean,
+    account: AccountModel,
+    onOpenAccount: () -> Unit,
+    onCreatePlaylist: () -> Unit,
+    onRetry: () -> Unit,
+    onMenu: (LibraryUiItem) -> Unit,
+) {
+    fun list(filter: LibraryFilter, owner: PlaylistOwnerFilter? = null): () -> Unit = {
+        view.toggleFilter(filter)
+        if (owner != null) view.toggleOwner(owner)
+    }
+    fun page(route: Routes): () -> Unit = { navController.navigate(route.route) }
+    val opens = places.associateWith { place ->
+        when (place) {
+            LibraryPlace.PLAYLISTS -> list(LibraryFilter.PLAYLISTS)
+            LibraryPlace.ARTISTS -> list(LibraryFilter.ARTISTS)
+            LibraryPlace.ALBUMS -> list(LibraryFilter.ALBUMS)
+            LibraryPlace.PODCASTS -> list(LibraryFilter.PODCASTS)
+            LibraryPlace.LOCAL, LibraryPlace.SONGS -> list(LibraryFilter.ON_THIS_PHONE)
+            LibraryPlace.FOLDERS -> list(LibraryFilter.PLAYLISTS, PlaylistOwnerFilter.FOLDERS)
+            LibraryPlace.DOWNLOADED -> if (anyDownloads) list(LibraryFilter.DOWNLOADED) else page(Routes.Downloads)
+            LibraryPlace.LIKED -> page(Routes.Liked)
+            LibraryPlace.SERVERS -> page(Routes.Servers)
+            LibraryPlace.DRIVE -> page(Routes.DriveSongs)
+            LibraryPlace.CACHED -> page(Routes.Cached)
+            LibraryPlace.HISTORY -> page(Routes.History)
+        }
+    }
+    val open: (LibraryUiItem) -> Unit = { openLibraryItem(it, navController) }
+    // The app's own lists have their place above already.
+    val (pinned, others) = remember(items) { items.filterNot(::canTogglePin).partition(::isPinnedItem) }
+    Box(Modifier.fillMaxSize().customizePart(Part.LIBRARY_BACKDROP).statusBarsPadding()) {
+        ImmersiveLibrary(
+            places = opens,
+            onSearch = { view.searchActive = true },
+            onCreate = onCreatePlaylist,
+            end = { LibraryAccountButton(account, onOpenAccount) },
+        ) { columns ->
+            if (pinned.isNotEmpty()) item(key = "pinned", span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    ShelfHeading(Lang.t("Pinned"), inset = false)
+                    PinnedShelf(pinned, Gutter, open, onMenu)
+                }
+            }
+            item(key = "order", span = { GridItemSpan(maxLineSpan) }) {
+                ShelfHeading(Lang.t(view.sortOrder.label), inset = false) { view.everything = true }
+            }
+            if (failed && others.isEmpty()) item(key = "failed", span = { GridItemSpan(maxLineSpan) }) { LibraryErrorState(onRetry) }
+            itemsIndexed(others, key = { _, item -> item.stableKey }, contentType = { _, _ -> "cover" }) { index, item ->
+                LibraryGridCard(item, onClick = { open(item) }, onLongClick = { onMenu(item) }, first = index == 0, columns = columns.coerceAtMost(3))
+            }
+        }
+    }
+}
+
 /** The entries of the library, with the pinned ones in a group or on a shelf of their own. */
 @Composable
 private fun LibraryItems(
@@ -332,7 +446,6 @@ private fun LibraryItems(
     onReorder: () -> Unit,
 ) {
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
     val grid = PageStyles.grid
     val editing = view.editing
     val pinnedCount = items.count { isPinnedItem(it) }
@@ -357,14 +470,7 @@ private fun LibraryItems(
             pinnedHeader = pinnedHeader,
             shelf = shelf,
             onOpen = { openLibraryItem(it, navController) },
-            onLongPress = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                when (it) {
-                    is LibraryUiItem.Folder -> FolderFlow.options(it.value.id, onReorder = onReorder)
-                    is LibraryUiItem.Missing, is LibraryUiItem.AddPodcasts -> Unit
-                    else -> menus.item = it
-                }
-            },
+            onLongPress = rememberLibraryMenu(menus, onReorder),
             onMove = if (editing) ({ from, to -> view.move(visibleItems.map { it.stableKey }, from, to) }) else null,
         )
     }

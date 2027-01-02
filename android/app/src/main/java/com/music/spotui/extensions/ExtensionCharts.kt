@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.music.spotui.BuildConfig
+import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.threads.Workers
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -38,7 +39,9 @@ import org.json.JSONObject
  *
  * To be counted, the app sends the ids of the extensions installed on the device to
  * [INVENTORY_URL] with a random installation id that is made on the device and used for nothing
- * else, and the app version. Nothing else is sent: no account, song or device details. The report
+ * else, and the app version. Beside them stand the ids of those whose lossless or Dolby Atmos audio
+ * was verified on the device ([VerifiedQuality]); the site counts these too, so that the store lists
+ * an extension as lossless because it is. Nothing else is sent: no account, song or device details. The report
  * goes at most once a day, or a minute after the installed list changes, and the
  * listener can turn it off in the store's settings ("Count my extensions in Top charts"); the
  * charts are still shown then.
@@ -72,11 +75,17 @@ object ExtensionCharts {
     /** The service accepts at most this many ids per report. */
     const val MAX_IDS = 200
 
+    /** The qualities whose verification is counted. */
+    private val QUALITIES = listOf(PluginContract.Quality.LOSSLESS, PluginContract.Quality.ATMOS)
+
     private val ID_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}$")
     private val worker = Workers.single("extension-charts")
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     @Volatile private var counts: Map<String, Long>? = null
+
+    /** On how many phones a quality was verified, by "quality|extension"; null until it is read. */
+    @Volatile private var phones: Map<String, Long>? = null
     @Volatile private var pendingIds: List<String>? = null
     private val pendingReport = Runnable { sendPending() }
     @Volatile private var appContext: Context? = null
@@ -91,6 +100,12 @@ object ExtensionCharts {
     /** The count of installations of [id] in Top charts, or [fallback] while the charts are unknown. */
     fun installs(context: Context, id: String, fallback: Long): Long = loaded(context)[id] ?: fallback
 
+    /** On how many phones the audio of [id] was verified as [quality] (see [VerifiedQuality]). */
+    fun phones(context: Context, id: String, quality: String): Long {
+        loaded(context)
+        return phones?.get("$quality|$id") ?: 0L
+    }
+
     /** Whether this installation's extensions are counted in Top charts. */
     fun sharing(context: Context): Boolean = prefs(context).getBoolean(KEY_SHARE, true)
 
@@ -104,6 +119,7 @@ object ExtensionCharts {
         counts?.let { return it }
         val stored = prefs(context).getString(KEY_COUNTS, null)
         val parsed = stored?.let { runCatching { parseCharts(it) }.getOrNull() }.orEmpty()
+        phones = stored?.let { runCatching { parsePhones(it) }.getOrNull() }.orEmpty()
         counts = parsed
         return parsed
     }
@@ -126,6 +142,7 @@ object ExtensionCharts {
                 .putString(KEY_COUNTS, text)
                 .putLong(KEY_FETCHED_AT, System.currentTimeMillis())
                 .apply()
+            phones = runCatching { parsePhones(text) }.getOrDefault(emptyMap())
             counts = parsed
             mutableRevision.value++
             main.post(onUpdated)
@@ -142,7 +159,7 @@ object ExtensionCharts {
         if (!sharing(app)) return
         val clean = cleanIds(ids)
         val prefs = prefs(app)
-        val changed = prefs.getString(KEY_REPORTED_SET, null) != clean.joinToString(",")
+        val changed = prefs.getString(KEY_REPORTED_SET, null) != reportOf(clean)
         val due = System.currentTimeMillis() - prefs.getLong(KEY_REPORTED_AT, 0L) !in 0 until REPORT_INTERVAL_MS
         if (!changed && !due) return
         pendingIds = clean
@@ -155,6 +172,7 @@ object ExtensionCharts {
         val ids = pendingIds ?: return
         pendingIds = null
         if (!sharing(app)) return
+        val report = reportOf(ids)
         worker.execute {
             val body = inventoryBody(instanceId(app), "spotishit-" + BuildConfig.VERSION_NAME, ids)
             val code = runCatching { request("POST", INVENTORY_URL, body).first }
@@ -165,12 +183,18 @@ object ExtensionCharts {
             if (code in 200..299 || code == 429) {
                 prefs(app).edit()
                     .putLong(KEY_REPORTED_AT, System.currentTimeMillis())
-                    .putString(KEY_REPORTED_SET, ids.joinToString(","))
+                    .putString(KEY_REPORTED_SET, report)
                     .apply()
             }
             Log.i(TAG, "installed list of ${ids.size} extensions reported: HTTP $code")
         }
     }
+
+    /** What a report about [ids] says, to tell whether the next one would say something else. */
+    private fun reportOf(ids: List<String>): String =
+        QUALITIES.map { VerifiedQuality.verifiedOf(ids, it) }.fold(ids.joinToString(",")) { text, verified ->
+            if (verified.isEmpty()) text else text + "|" + verified.joinToString(",")
+        }
 
     /** The random id of this installation, made on first use. */
     private fun instanceId(context: Context): String {
@@ -192,6 +216,7 @@ object ExtensionCharts {
             .put("instance", instance)
             .put("app", app.take(32))
             .put("installed", JSONArray(ids))
+            .put("proven", JSONObject().apply { for (quality in QUALITIES) put(quality, JSONArray(VerifiedQuality.verifiedOf(ids, quality))) })
             .toString()
 
     /** Reads the charts document: `{"extensions": [{"id", "installs", "new7d"}, ...]}`. */
@@ -203,6 +228,17 @@ object ExtensionCharts {
             val id = item.optString("id").trim()
             if (id.isEmpty() || !item.has("installs")) continue
             out[id] = item.optLong("installs", 0L).coerceAtLeast(0L)
+        }
+        return out
+    }
+
+    /** Reads from the charts document on how many phones each quality was verified, by "quality|extension". */
+    internal fun parsePhones(text: String): Map<String, Long> {
+        val list = JSONObject(text).optJSONArray("extensions") ?: return emptyMap()
+        val out = HashMap<String, Long>()
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            for (quality in QUALITIES) item.optLong(quality, 0L).takeIf { it > 0 }?.let { out[quality + "|" + item.optString("id").trim()] = it }
         }
         return out
     }

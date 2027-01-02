@@ -74,6 +74,7 @@ internal object DeskLook {
         put("rows", look.pages.rows, pages.rows)
         put("title", look.pages.libraryTitle, pages.libraryTitle)
         put("covers", look.pages.libraryCovers, pages.libraryCovers)
+        put("structure", look.pages.structure, pages.structure)
         put("playerCover", look.pages.playerCover, pages.playerCover)
         put("backdrop", look.pages.playerBackdrop, pages.playerBackdrop)
         put("decor", shown.decor, Decor.NONE)

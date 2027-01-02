@@ -83,51 +83,62 @@ fun SpotifyShuffleModeMenu(
                 ) { expanded = true },
             tint = if (mode.isEnabled()) AppPalette else inactiveColor,
         )
+        ShuffleModeChoices(mode, onModeChange, expanded, showAlbumShuffle) { expanded = false }
+    }
+}
 
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.themedBackground(ZiroSurfaceRaised),
-        ) {
-            val context = LocalContext.current
-            SpotifyShuffleMode.listChoices(context, includeAlbum = showAlbumShuffle).forEach { selected ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = Lang.t(selected.label),
-                            color = ZiroTextPrimary,
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onModeChange(selected)
-                    },
-                    leadingIcon = {
+/** The menu of [SpotifyShuffleModeMenu], for another button that opens it. */
+@Composable
+internal fun ShuffleModeChoices(
+    mode: SpotifyShuffleMode,
+    onModeChange: (SpotifyShuffleMode) -> Unit,
+    expanded: Boolean,
+    showAlbumShuffle: Boolean,
+    onDismiss: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.themedBackground(ZiroSurfaceRaised),
+    ) {
+        val context = LocalContext.current
+        SpotifyShuffleMode.listChoices(context, includeAlbum = showAlbumShuffle).forEach { selected ->
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = Lang.t(selected.label),
+                        color = ZiroTextPrimary,
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onModeChange(selected)
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = when (selected) {
+                            SpotifyShuffleMode.SMART_SHUFFLE -> painterResource(R.drawable.ic_player_smart_shuffle)
+                            SpotifyShuffleMode.ALBUM_SHUFFLE -> rememberVectorPainter(MenuGlyphs.Album)
+                            else -> painterResource(R.drawable.ic_player_shuffle)
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (selected.isEnabled()) AppPalette else ZiroTextSecondary,
+                    )
+                },
+                trailingIcon = if (mode == selected) {
+                    {
                         Icon(
-                            painter = when (selected) {
-                                SpotifyShuffleMode.SMART_SHUFFLE -> painterResource(R.drawable.ic_player_smart_shuffle)
-                                SpotifyShuffleMode.ALBUM_SHUFFLE -> rememberVectorPainter(MenuGlyphs.Album)
-                                else -> painterResource(R.drawable.ic_player_shuffle)
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = if (selected.isEnabled()) AppPalette else ZiroTextSecondary,
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "Selected",
+                            modifier = Modifier.size(18.dp),
+                            tint = AppPalette,
                         )
-                    },
-                    trailingIcon = if (mode == selected) {
-                        {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "Selected",
-                                modifier = Modifier.size(18.dp),
-                                tint = AppPalette,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-            }
+                    }
+                } else {
+                    null
+                },
+            )
         }
     }
 }

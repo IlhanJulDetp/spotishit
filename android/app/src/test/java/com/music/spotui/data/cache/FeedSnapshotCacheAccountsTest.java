@@ -288,6 +288,25 @@ public class FeedSnapshotCacheAccountsTest {
     }
 
     @Test
+    public void aLanguageWithoutAWholeListAnswersWithTheListOfAnother() {
+        FeedSnapshotCache cache = new FeedSnapshotCache(folder.getRoot());
+        assertTrue(cache.saveLikedSongs(HASH, songs(0, 20, false)));
+        assertTrue(cache.savePlaylistSongs(HASH, "pl", songs(100, 9, true)));
+        assertTrue(cache.saveLikedSongs(OTHER, songs(500, 30, false)));
+
+        assertEquals("before anything was stored in the new language", songs(0, 20, false), cache.likedSongs(HASH_DE));
+        assertEquals(songs(100, 9, true), cache.playlistSongs(HASH_DE, "pl"));
+        assertFalse(cache.isLikedSongsComplete(HASH_DE));
+
+        assertTrue(cache.savePartialLikedSongs(HASH_DE, songs(0, 5, false)));
+        assertEquals("the first rows are fewer", songs(0, 20, false), cache.likedSongs(HASH_DE));
+        assertTrue(cache.saveLikedSongs(HASH_DE, songs(0, 4, false)));
+        assertEquals("a whole list counts, however short", songs(0, 4, false), cache.likedSongs(HASH_DE));
+        assertTrue(cache.isLikedSongsComplete(HASH_DE));
+        assertNull("another login has nothing to do with it", cache.likedSongs(THIRD));
+    }
+
+    @Test
     public void signOutRemovesEveryLanguageOfTheLoginAndItsOlderBuildFile() {
         File dir = folder.getRoot();
         new FeedSnapshotCacheV3(dir).saveLikedSongs(HASH, songs(0, 4, false));

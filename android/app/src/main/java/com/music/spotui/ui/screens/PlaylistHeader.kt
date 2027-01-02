@@ -33,6 +33,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,9 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.PlaybackPlaylistUi
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ImmersiveListHead
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.theme.ZiroRed
@@ -132,7 +136,21 @@ internal fun PlaylistHeroHeader(
         modifier = PlaybackPlaylistUi.hero(Modifier.acrossPage(toEdge = true).fillMaxWidth().themedBackground(AppBackground), palette)
             .collapseHeader(collapse),
     ) {
-        if (playlist.weekly) {
+        if (immersive) {
+            val service = isServicePlaylist(playlist.details.artists)
+            val madeForYou = playlist.weekly || service && isPersonalPlaylist(playlist.id)
+            ImmersiveListHead(
+                playlist.title, collapse, palette,
+                cover = { PageCover(playlist.details.coverUri, it) },
+                credit = ownerText(if (playlist.ownerKnown || playlist.weekly) playlist.details.artists else null, madeForYou, others),
+                onCredit = onPeople,
+                reach = reachOf(playlist.details, rights, service),
+                facts = playlist.length()?.let { length ->
+                    listOf(if (playlist.trackCount > 0) songCount(playlist.trackCount) else "", length).filter { it.isNotBlank() }.joinToString(" • ")
+                },
+                controls = controls,
+            )
+        } else if (playlist.weekly) {
             WeeklyHead(playlist, palette, collapse, onPeople, controls)
         } else {
             PlaylistHead(playlist, rights, actions, palette, others, collapse, onPeople, controls)
@@ -161,7 +179,7 @@ private fun WeeklyHead(
         contentAlignment = Alignment.TopStart,
     ) {
         // The picture moves up more slowly than the page, so it seems to lie behind it.
-        PlaylistHeroCover(
+        PageCover(
             playlist.details.coverUri,
             Modifier.fillMaxSize().graphicsLayer {
                 val top = collapse.headerTop()
@@ -234,7 +252,7 @@ private fun PlaylistHead(
         Column(modifier = Modifier.fillMaxWidth().insidePage(toEdge = true).statusBarsPadding()) {
             Spacer(Modifier.height(23.dp))
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                PlaylistHeroCover(
+                PageCover(
                     details.coverUri,
                     Modifier.size(PLAYLIST_COVER).collapsingCover(collapse).clip(LookUi.round(4f)),
                 )
@@ -275,6 +293,20 @@ private fun PlaylistHead(
     }
 }
 
+/** What the owner wrote about the playlist. The Immersive structure shows it below the songs. */
+@Composable
+internal fun PlaylistDescriptionBelow(playlist: ShownPlaylist, actions: PlaylistActions) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    LinkedPlaylistDescription(
+        description = playlist.details.descriptionHtml,
+        fallback = playlist.details.time,
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        onLink = actions::openLink,
+        modifier = Modifier.padding(horizontal = Gutter).padding(top = 18.dp),
+    )
+}
+
 /** The length of the playlist, once every song of it is there. */
 private fun ShownPlaylist.length(): String? = if (rows.everyRow) spotifyDurationText(songs) else null
 
@@ -290,9 +322,10 @@ private fun reachOf(details: AlbumsModel, rights: PlaylistRights, byService: Boo
 /** Size of a playlist's cover in its header, as in the official app. */
 internal val PLAYLIST_COVER = 256.dp
 
+/** The cover at the top of a page. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun PlaylistHeroCover(coverUri: String, modifier: Modifier) {
+internal fun PageCover(coverUri: String, modifier: Modifier) {
     GlideImage(
         model = coverUri,
         contentDescription = null,

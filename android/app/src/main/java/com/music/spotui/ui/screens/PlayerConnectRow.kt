@@ -13,12 +13,16 @@ package com.music.spotui.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,9 +35,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +62,8 @@ import com.music.spotui.stream.NowLayout
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.accentOnDark
 import com.music.spotui.ui.theme.ZiroAccent
+import com.music.spotui.vibes.PageStyles
+import com.music.spotui.vibes.vibePress
 
 /** The current audio output route name for the Connect indicator (BT name if
  *  connected, else Headphones / This device). Uses AudioDeviceInfo.productName
@@ -73,11 +90,19 @@ internal fun currentAudioRoute(context: Context): String {
 
 /** The bottom line of Now Playing: the output device, the song meaning, Share and the queue. */
 @Composable
-fun PlayerConnectRow(
+internal fun PlayerConnectRow(
     navController: NavController,
     context: Context,
     currentTrack: SongsModel?,
     modifier: Modifier = Modifier,
+    /** Opens the lyrics, for the line of symbols; null where the song has none. */
+    onLyrics: (() -> Unit)? = null,
+    onQueue: () -> Unit = QueueSheetState::open,
+    /** What is open inside Now Playing, whose button is marked. */
+    panel: PlayerPanel = PlayerPanel.NONE,
+    /** Shuffle and repeat, when they are in this line. */
+    shuffle: (@Composable () -> Unit)? = null,
+    repeat: (@Composable () -> Unit)? = null,
 ) {
     // The layout option takes away the device and Share. The queue has no other button here, so it stays.
     val withoutShare = NowLayout.hideShare()
@@ -86,6 +111,28 @@ fun PlayerConnectRow(
     val roomStatus = com.music.spotui.room.rememberRoomBarStatus()
     val localRoute = remember(currentTrack?.id) { currentAudioRoute(context) }
     val routeName = roomStatus ?: tvOutput?.let { Lang.format("Playing on {}", it) } ?: localRoute
+    fun openDevices() {
+        if (roomStatus != null) com.music.spotui.room.RoomUi.show(context) else com.music.spotui.connect.ConnectSheet.show()
+    }
+    val meaning = currentTrack?.takeIf { !com.music.spotui.stream.NowLayout.hideMeaning() && com.music.spotui.meaning.SongMeanings.canExplain(it) }
+    if (PageStyles.current.iconRow) {
+        Row(modifier.fillMaxWidth().padding(horizontal = 20.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+            // Both have a dot below their symbol, which would otherwise stand higher than the others.
+            shuffle?.let { Box(Modifier.offset(y = 3.5.dp)) { it() } }
+            if (onLyrics != null) RowSymbol(MenuGlyphs.Lyrics, "Lyrics", on = panel == PlayerPanel.LYRICS, onClick = onLyrics)
+            if (!withoutShare) {
+                // Another output than this phone is named to a screen reader and has the accent colour.
+                val elsewhere = roomStatus != null || tvOutput != null
+                val tint = if (elsewhere) accentOnDark(ZiroAccent) else Color.White
+                if (roomStatus != null) RowSymbol(MenuGlyphs.Jam, "Listen together", tint, onClick = ::openDevices)
+                else RowSymbol(painterResource(R.drawable.ic_devices), routeName, tint, onClick = ::openDevices)
+            }
+            if (meaning != null) RowSymbol(com.music.spotui.meaning.MeaningIcon, "Song meaning") { openMeaning(meaning) }
+            RowSymbol(MenuGlyphs.Queue, "Queue", on = panel == PlayerPanel.QUEUE, onClick = onQueue)
+            repeat?.let { Box(Modifier.offset(y = 3.5.dp)) { it() } }
+        }
+        return
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -100,10 +147,7 @@ fun PlayerConnectRow(
             modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp).clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-            ) {
-                if (roomStatus != null) com.music.spotui.room.RoomUi.show(context)
-                else com.music.spotui.connect.ConnectSheet.show()
-            },
+            ) { openDevices() },
         ) {
             if (roomStatus != null) {
                 Icon(
@@ -134,7 +178,31 @@ fun PlayerConnectRow(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Song meaning from Genius (the light bulb); hidden in Settings > Now Playing layout.
-            if (currentTrack != null && !com.music.spotui.stream.NowLayout.hideMeaning() && com.music.spotui.meaning.SongMeanings.canExplain(currentTrack)) {
+            if (shuffle != null) {
+                shuffle()
+                Spacer(modifier = Modifier.width(22.dp))
+            }
+            if (repeat != null) {
+                repeat()
+                Spacer(modifier = Modifier.width(22.dp))
+            }
+            // Lyrics inside Now Playing have no card below it that opens them.
+            if (onLyrics != null && PageStyles.current.panels) {
+                Icon(
+                    imageVector = MenuGlyphs.Lyrics,
+                    tint = if (panel == PlayerPanel.LYRICS) accentOnDark(ZiroAccent) else Color.White,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onLyrics,
+                        ),
+                    contentDescription = "Lyrics",
+                )
+                Spacer(modifier = Modifier.width(28.dp))
+            }
+            if (meaning != null) {
                 Icon(
                     imageVector = com.music.spotui.meaning.MeaningIcon,
                     tint = Color.White,
@@ -143,15 +211,7 @@ fun PlayerConnectRow(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) {
-                            com.music.spotui.meaning.SongMeanings.open(
-                                currentTrack.title,
-                                currentTrack.singer,
-                                currentTrack.spotifyTrackId.orEmpty(),
-                                currentTrack.album.orEmpty(),
-                                currentTrack.durationMs.toLong(),
-                            )
-                        },
+                        ) { openMeaning(meaning) },
                     contentDescription = "Song meaning",
                 )
                 Spacer(modifier = Modifier.width(28.dp))
@@ -187,15 +247,47 @@ fun PlayerConnectRow(
             }
             Icon(
                 imageVector = MenuGlyphs.Queue,
-                tint = Color.White,
+                tint = if (panel == PlayerPanel.QUEUE) accentOnDark(ZiroAccent) else Color.White,
                 modifier = Modifier
                     .size(21.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { QueueSheetState.open() },
+                        onClick = onQueue,
+                    ),
                 contentDescription = "Queue",
             )
         }
     }
+}
+
+private fun openMeaning(track: SongsModel) = com.music.spotui.meaning.SongMeanings.open(
+    track.title,
+    track.singer,
+    track.spotifyTrackId.orEmpty(),
+    track.album.orEmpty(),
+    track.durationMs.toLong(),
+)
+
+@Composable
+private fun RowSymbol(glyph: ImageVector, label: String, tint: Color = Color.White, on: Boolean = false, onClick: () -> Unit) =
+    RowSymbol(rememberVectorPainter(glyph), label, tint, on, onClick)
+
+/** One button of the line of symbols. While what it opens is [on] the page, it is filled. */
+@Composable
+private fun RowSymbol(glyph: Painter, label: String, tint: Color = Color.White, on: Boolean = false, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    val fill by animateFloatAsState(if (on) 1f else 0f, tween(180), label = "Symbol")
+    Box(
+        Modifier
+            .vibePress(press)
+            .size(48.dp)
+            .drawBehind {
+                val side = 36.dp.toPx()
+                if (fill > 0f) drawRoundRect(Color.White.copy(alpha = 0.92f * fill), center - Offset(side / 2, side / 2), Size(side, side), CornerRadius(11.dp.toPx()))
+            }
+            .semantics { selected = on }
+            .clickable(interactionSource = press, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(glyph, Lang.t(label), Modifier.size(22.dp), tint = lerp(tint, Color(0xFF1C1C1E), fill)) }
 }

@@ -23,7 +23,6 @@ import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.orpheon.OrpheonSettingsStore
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.host.registry.ProviderDefaults
-import com.music.spotui.stream.PluginRoutes
 import com.music.spotui.stream.QualityOrder
 import dagger.hilt.android.EntryPointAccessors
 import java.io.File
@@ -158,5 +157,5 @@ internal object DeskExtensions {
 
     /** The quality whose order is used now. Data saver has that of High. */
     private fun tier(context: Context): String =
-        PluginRoutes.playbackTier(context).let { if (QualityOrder.losslessTier(it)) it else PluginContract.Quality.HIGH }
+        QualityOrder.currentTier(context, downloads = false).let { if (QualityOrder.losslessTier(it)) it else PluginContract.Quality.HIGH }
 }

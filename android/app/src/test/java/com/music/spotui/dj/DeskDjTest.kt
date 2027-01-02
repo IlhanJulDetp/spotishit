@@ -54,5 +54,23 @@ class DeskDjTest {
         assertEquals(listOf("Bo", 1, 1.2f, false), listOf(settings.nickname(), settings.talk(), settings.speechRate(), settings.explicitOk()))
         // Reading them changes nothing.
         assertEquals("Bo", ask("""{"do":"settings"}""").get("nickname"))
+        assertEquals("Hype", ask("""{"do":"settings","set":{"choices":{"vibe":"Hype"}}}""").get("vibe"))
+        assertEquals("Hype", ask("""{"do":"settings","set":{"choices":{"vibe":"Something else"}}}""").get("vibe"))
+    }
+
+    @Test
+    fun theThumbsOfBothAreTheSame() {
+        val context = RuntimeEnvironment.getApplication()
+        val id = "4uLU6hMCjMI75M1A2tKUQC"
+        fun ask(body: String) = DeskDj.answer(context, "computer", JSONObject(body))
+        fun thumbs() = ask("""{"do":"settings"}""").getJSONObject("thumbs")
+        val song = """"session":"both","song":{"spotifyTrackId":"$id","title":"One","singer":"Mira"}"""
+        ask("""{"do":"thumb",$song,"up":true}""")
+        assertEquals(true, thumbs().get(id))
+        ask("""{"do":"thumb",$song,"up":false}""")
+        assertEquals(false, thumbs().get(id))
+        ask("""{"do":"thumb",$song,"up":null}""")
+        assertEquals(0, thumbs().length())
+        assertEquals(emptyList<String>(), DjStore.read(DjStore(context).file("thumbs.tsv")))
     }
 }

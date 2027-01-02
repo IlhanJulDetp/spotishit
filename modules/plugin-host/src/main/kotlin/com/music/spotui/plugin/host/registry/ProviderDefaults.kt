@@ -100,12 +100,27 @@ object ProviderDefaults {
     )
 
     /**
-     * Whether [providerId] returns lossless audio. A manifest declaration ([declared]) wins; without
-     * one the known list decides, so a source that only lists `lossless` among its supported
-     * qualities is not taken for a lossless source.
+     * Whether audio of a tier ([PluginContract.Quality.LOSSLESS] or [PluginContract.Quality.ATMOS])
+     * was verified in enough songs of a source. The app measures the audio and sets this.
+     */
+    @Volatile
+    var verified: (providerId: String, tier: String) -> Boolean = { _, _ -> false }
+
+    /**
+     * Whether [providerId] is asked as a lossless source: its audio was verified, its manifest
+     * declares it ([declared]) or, without a declaration, it is on the known list. A source that
+     * only lists `lossless` among its supported qualities is not taken for a lossless source.
      */
     fun returnsLossless(providerId: String, declared: Boolean? = null): Boolean =
-        declared ?: (providerId in KNOWN_LOSSLESS)
+        verified(providerId, PluginContract.Quality.LOSSLESS) || (declared ?: (providerId in KNOWN_LOSSLESS))
+
+    /** Whether the store lists [providerId] as lossless: a declaration alone is not enough, unlike in [returnsLossless]. */
+    fun listedLossless(providerId: String): Boolean =
+        providerId in KNOWN_LOSSLESS || verified(providerId, PluginContract.Quality.LOSSLESS)
+
+    /** Whether [providerId] is asked for Dolby Atmos: it declares it ([declared]) or it was verified. */
+    fun returnsAtmos(providerId: String, declared: Boolean): Boolean =
+        declared || verified(providerId, PluginContract.Quality.ATMOS)
 
     /** True for the tiers that ask for lossless audio. */
     fun isLosslessTier(qualityTier: String?): Boolean = tierClass(qualityTier) == TierClass.LOSSLESS

@@ -97,6 +97,7 @@ class DjReelTaste private constructor(
         val thumb = DjThumb(System.currentTimeMillis(), id, artist, false)
         engine.thumbs.add(thumb)
         DjStore.append(engine.store.file("thumbs.tsv"), thumb.line())
+        com.music.spotui.desk.DeskLink.setupChanged()
     }
 
     private fun DjTrack.toItem() = ReelItem(sid, title, artist, album, cover, durMs, explicit)

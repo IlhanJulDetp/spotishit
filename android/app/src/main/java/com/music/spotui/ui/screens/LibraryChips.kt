@@ -54,6 +54,7 @@ import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.choice
 import com.music.spotui.ui.components.horizontalFadingEdges
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.theme.ZiroOutline
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
@@ -81,7 +82,8 @@ internal fun LibraryFilterRow(
     modifier: Modifier = Modifier,
 ) {
     val everything = filter == LibraryFilter.ALL
-    val chips = LibraryFilter.entries.filter {
+    // In the Immersive structure the page names its filter itself and has the way back beside it.
+    val chips = if (immersive) emptyList() else LibraryFilter.entries.filter {
         if (!everything) return@filter it == filter
         it != LibraryFilter.ALL &&
             (showLocalChip || it != LibraryFilter.ON_THIS_PHONE) &&
@@ -102,7 +104,7 @@ internal fun LibraryFilterRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!everything) {
+        if (!everything && !immersive) {
             item(key = "clear") {
                 ClearButton("Clear library filter", 38.dp, 19.dp, Modifier.animateItem(ChipIn, ChipMove, ChipOut), onClearFilter)
             }

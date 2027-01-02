@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.connect.ConnectManager
 import com.music.spotui.data.entity.AccountModel
+import com.music.spotui.extensions.LosslessSources
+import com.music.spotui.extensions.SourceRules
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugins.SpotishitPlugins
 import com.music.spotui.room.RoomWords
@@ -368,7 +370,7 @@ internal fun TvSettingsScreen(
                                 },
                             )
                         }
-                        val tier = remember(wifiQuality) { PluginRoutes.playbackTier(context) }
+                        val tier = remember(wifiQuality) { QualityOrder.currentTier(context, downloads = false) }
                         var rows by remember(refreshTick, tier) { mutableStateOf(QualityOrder.rows(context, false, tier)) }
                         val bundles = remember(refreshTick) { SpotishitPlugins.host?.bundleRepository?.listInstalled().orEmpty() }
                         val orpheon = remember(refreshTick) { OrpheonRuntime.installedPackages() }
@@ -467,6 +469,18 @@ internal fun TvSettingsScreen(
                                     },
                                 )
                             }
+                        }
+                        if (wifiQuality == StreamQuality.LOSSLESS) {
+                            var atmos by remember { mutableStateOf(SourceRules.atmos(context)) }
+                            TvSettingsToggleRow(
+                                title = "Dolby Atmos",
+                                subtitle = if (LosslessSources.anyAtmos()) "" else "No extension has it yet",
+                                checked = atmos,
+                                onToggle = {
+                                    atmos = !atmos
+                                    SourceRules.setAtmos(context, atmos)
+                                },
+                            )
                         }
                         Text("Storage on this TV", color = ZiroTextSecondary, fontSize = 14.sp)
                         Text(

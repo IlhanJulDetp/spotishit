@@ -11,6 +11,7 @@
 
 package com.music.spotui.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -42,9 +43,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,16 +59,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -88,6 +95,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -111,12 +119,12 @@ import com.music.spotui.stream.SpeedsAndEffects
 import com.music.spotui.ui.components.AppModalBottomSheet
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.MenuSheetHandle
-import com.music.spotui.ui.components.accentOnDark
 import com.music.spotui.ui.components.MenuSheetShape
 import com.music.spotui.ui.components.OptionsMenuSheet
 import com.music.spotui.ui.components.ResilientArtworkImage
 import com.music.spotui.ui.components.SheetPeek
 import com.music.spotui.ui.components.SongMenu
+import com.music.spotui.ui.components.accentOnDark
 import com.music.spotui.ui.components.choice
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIds
 import com.music.spotui.ui.components.shrinkingFrom
@@ -163,7 +171,11 @@ object QueueSheetState {
     var visible by mutableStateOf(false)
         private set
 
+    /** Opens the queue inside Now Playing instead of the sheet, while that is shown with a place for it. */
+    internal var inPlayer: (() -> Unit)? = null
+
     fun open() {
+        inPlayer?.let { return it() }
         SearchOverlay.sheetOpening()
         visible = true
     }
@@ -205,8 +217,19 @@ private fun Modifier.belowStatusBar(): Modifier {
     }
 }
 
+/** The queue inside Now Playing, on the page itself. Shuffle, repeat and what plays are around it there. */
 @Composable
-private fun QueueContent(peek: SheetPeek) {
+internal fun QueueInPlayer() {
+    CompositionLocalProvider(LocalQueueTile provides Color.White.copy(alpha = 0.14f), LocalContentColor provides Color.White) {
+        QueueContent(remember { SheetPeek() }, inPlayer = true)
+    }
+}
+
+/** The colour of the buttons, tiles and fields of the queue. */
+internal val LocalQueueTile = staticCompositionLocalOf { QueueTileColor }
+
+@Composable
+private fun QueueContent(peek: SheetPeek, inPlayer: Boolean = false) {
     val context = LocalContext.current
     val vm: PlayerViewModel = hiltViewModel()
     val queue = vm.queue.value
@@ -255,10 +278,16 @@ private fun QueueContent(peek: SheetPeek) {
     // The host of a Jam arranges its queue; a change made here would be undone at once.
     val follows = com.music.spotui.room.RoomUi.sessionActive && com.music.spotui.room.RoomGate.isGuest
 
+    // Back leaves what was opened in the queue before the queue.
+    BackHandler(inPlayer && (searching || editing)) {
+        editing = false
+        selected.clear()
+        closeSearch()
+    }
     Column(Modifier.fillMaxSize()) {
         QueueHeader(
-            // The strip below names the Jam.
-            contextTitle = if (follows) "" else PlayerContextLink.title(vm.currentSongAlbum.value),
+            // The strip below names the Jam, and inside Now Playing the heading of the rows names the list.
+            contextTitle = if (follows || inPlayer) "" else PlayerContextLink.title(vm.currentSongAlbum.value),
             editing = editing,
             onSearch = {
                 if (searching) {
@@ -360,8 +389,13 @@ private fun QueueContent(peek: SheetPeek) {
         // The first match is shown, also when the rows were scrolled before the search.
         LaunchedEffect(query) { if (filtering) listState.scrollToItem(0) }
         Box(Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(bottom = FooterFade + FooterGap + iconTileHeight() + FooterBottom)) {
-                if (current != null && currentShown) {
+            val footer = !inPlayer || editing
+            LazyColumn(
+                (if (inPlayer) Modifier.softEnds(if (editing) FooterGap + iconTileHeight() + FooterBottom else 0.dp) else Modifier).fillMaxSize(),
+                listState,
+                contentPadding = PaddingValues(bottom = if (footer) FooterFade + FooterGap + iconTileHeight() + FooterBottom else 28.dp),
+            ) {
+                if (current != null && currentShown && !inPlayer) {
                     item(key = "now") {
                         QueueTrackRow(song = current, titleColor = accent, playing = playing, onMenu = { SongMenu.open(current, "") }) { PlayPause(playing) }
                     }
@@ -419,7 +453,7 @@ private fun QueueContent(peek: SheetPeek) {
                 }
             }
             // The footer stays at the bottom of the screen while the sheet is lower than its full height.
-            QueueFooter(Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = -peek.loweredPx }) {
+            if (footer) QueueFooter(Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = -peek.loweredPx }, clear = inPlayer) {
                 if (editing) {
                     if (selected.isNotEmpty()) {
                         SheetTile(
@@ -610,7 +644,7 @@ private fun QueueButtons(action: String, editing: Boolean, onSearch: () -> Unit,
         maxLines = 1,
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (editing) Color.White else QueueTileColor)
+            .background(if (editing) Color.White else LocalQueueTile.current)
             .clickable(onClick = onEdit)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     )
@@ -636,7 +670,7 @@ private fun QueueSearchField(query: String, onQuery: (String) -> Unit, onClose: 
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(QueueTileColor)
+            .background(LocalQueueTile.current)
             .padding(start = 14.dp, end = 4.dp),
     ) {
         Icon(Icons.Default.Search, contentDescription = null, tint = QueueMuted, modifier = Modifier.size(20.dp))
@@ -703,15 +737,29 @@ private fun PlayPause(playing: Boolean) {
     }
 }
 
+/** Lets the rows run out at the lower edge, [room] above it, and at the upper one. */
+private fun Modifier.softEnds(room: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+        val end = size.height - room.toPx()
+        val top = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 10.dp.toPx())
+        val bottom = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = end - 28.dp.toPx(), endY = end)
+        onDrawWithContent {
+            drawContent()
+            drawRect(top, blendMode = BlendMode.DstIn)
+            drawRect(bottom, blendMode = BlendMode.DstIn)
+        }
+    }
+
 /** The tiles at the bottom. The rows fade out beneath its upper edge. */
 @Composable
-private fun QueueFooter(modifier: Modifier, tiles: @Composable RowScope.() -> Unit) {
+private fun QueueFooter(modifier: Modifier, clear: Boolean, tiles: @Composable RowScope.() -> Unit) {
     val navigationBar = WindowInsets.navigationBars.getBottom(LocalDensity.current)
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         modifier = modifier
             .fillMaxWidth()
             .drawBehind {
+                if (clear) return@drawBehind
                 val fade = FooterFade.toPx()
                 drawRect(Brush.verticalGradient(listOf(Color.Transparent, QueueSheetColor), endY = fade), size = Size(size.width, fade))
                 // The rows reach further down than the footer while the sheet is low.

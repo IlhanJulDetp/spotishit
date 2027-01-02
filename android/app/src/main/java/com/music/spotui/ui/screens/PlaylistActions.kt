@@ -68,7 +68,7 @@ internal class PlaylistActions(
      */
     fun play() {
         val songs = playlist.songs
-        val current = songs.any { PlaybackTransitionGuard.isCurrent(it, model.currentSongId.value) }
+        val current = model.playsFrom(songs)
         val playing = current && model.currentSongPlayingState.value
         if (current) {
             model.continueList(songs)

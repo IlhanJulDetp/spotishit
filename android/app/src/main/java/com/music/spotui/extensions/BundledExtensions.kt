@@ -356,7 +356,7 @@ object BundledExtensions {
         hasSettings = false,
         publisherName = CatalogIndex.OFFICIAL_PUBLISHER_NAME,
         publisherKind = ExtensionPublisherKind.Official,
-        lossless = ProviderDefaults.returnsLossless(spec.id),
+        lossless = ProviderDefaults.listedLossless(spec.id),
         setup = ExtensionSetups.known(spec.id),
     )
 

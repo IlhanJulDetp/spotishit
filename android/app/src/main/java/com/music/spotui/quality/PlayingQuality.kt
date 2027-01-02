@@ -61,7 +61,7 @@ private const val DOWNLOADED = "Downloaded"
  * counts until the player's own format is known.
  */
 @Composable
-fun PlayingQuality(songId: Int, source: String, quality: String, modifier: Modifier = Modifier) {
+fun PlayingQuality(songId: Int, source: String, quality: String, modifier: Modifier = Modifier, named: Boolean = true) {
     if (source.isBlank()) return
     val context = LocalContext.current
     val label = NbStream.label(source) ?: source
@@ -95,8 +95,8 @@ fun PlayingQuality(songId: Int, source: String, quality: String, modifier: Modif
     QualityBadge(
         tier = tier,
         mark = QualityBadges.mark(tier, verdict),
-        source = name,
-        color = Color(SourceColors.forSource(name, chosen, sources, saved = origin.place != QualityPlace.STREAM)),
+        source = if (named) name else "",
+        color = if (named) Color(SourceColors.forSource(name, chosen, sources, saved = origin.place != QualityPlace.STREAM)) else Color(0xFFB3B3B3),
         modifier = modifier,
         place = origin.place,
     )

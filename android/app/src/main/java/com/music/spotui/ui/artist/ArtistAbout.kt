@@ -90,7 +90,7 @@ internal fun AboutCard(artist: ArtistOverviewModel, width: Dp, onOpen: () -> Uni
     val text = artist.biography.orEmpty()
     Column(
         Modifier
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = PageGap)
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .themedBackground(ZiroSurfaceRaised)

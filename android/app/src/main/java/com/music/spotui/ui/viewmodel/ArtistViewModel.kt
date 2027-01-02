@@ -56,6 +56,9 @@ class ArtistViewModel @Inject constructor(
         named(songs)
     }
 
+    /** Whether the music plays from this artist's page; see [CurrentSongState.playsFrom]. */
+    fun playsFrom(songs: List<SongsModel>): Boolean = currentSongState.playsFrom(songs, list = list())
+
     /** Keeps the queue when it plays from [songs] already; see [CurrentSongState.continueList]. */
     fun continueQueue(songs: List<SongsModel>) {
         currentSongState.continueList(songs)
@@ -68,11 +71,12 @@ class ArtistViewModel @Inject constructor(
     }
 
     private fun named(songs: List<SongsModel>) {
-        val artist = (_overview.value as? Response.Success)?.data ?: return
-        if (songs.isNotEmpty() && artist.name.isNotBlank()) {
-            currentSongState.nameStartedList(PhoneList(artist.name, artistRoute(artist.name, artist.id)))
-        }
+        if (songs.isNotEmpty()) list()?.let(currentSongState::nameStartedList)
     }
+
+    /** The artist shown, as the list its songs play from; null before it is known. */
+    private fun list(): PhoneList? =
+        (_overview.value as? Response.Success)?.data?.takeIf { it.name.isNotBlank() }?.let { PhoneList(it.name, artistRoute(it.name, it.id)) }
 
     fun updateSongState(coverUri: String, title: String, singer: String, playingState: Boolean, songId: Int, songIndex: Int = 0, album: String = "") {
         currentSongState.updateSongState(coverUri, title, singer, playingState, songId, songIndex, album)

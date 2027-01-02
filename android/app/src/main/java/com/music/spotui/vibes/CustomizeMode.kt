@@ -46,6 +46,7 @@ internal enum class Part(val title: String) {
     LIBRARY_COVERS("Covers"),
     LIBRARY_TOP("Title and chips"),
     LIBRARY_BACKDROP("Background"),
+    PLAYER_LAYOUT("Layout"),
     BACKDROP("Background"),
     COVER("Cover"),
     TITLE("Song title"),
@@ -67,7 +68,7 @@ internal enum class EditorPage(val title: String, val route: String, val parts: 
     ),
     PLAYING(
         "Now Playing", Routes.Player.route,
-        listOf(Part.COVER, Part.BACKDROP, Part.TITLE, Part.LYRICS, Part.SEEK, Part.BUTTONS, Part.LIKE),
+        listOf(Part.PLAYER_LAYOUT, Part.COVER, Part.BACKDROP, Part.TITLE, Part.LYRICS, Part.SEEK, Part.BUTTONS, Part.LIKE),
     );
 
     /** The parts with a place on this page: its own ones and the effects along its top. */

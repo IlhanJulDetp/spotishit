@@ -18,6 +18,7 @@ import android.content.Context
 import androidx.core.app.NotificationCompat
 import com.music.spotui.data.api.SpotifySession
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.extensions.ExtensionEvent
 import com.music.spotui.extensions.ExtensionEvents
 import com.music.spotui.library.ServerLibrary
@@ -32,6 +33,7 @@ import com.music.spotui.stream.PluginRoutes
 import com.music.spotui.stream.SourceError
 import com.music.spotui.stream.TvSyncStreamBridge
 import com.music.spotui.ui.components.openAppSettings
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 import com.music.spotui.update.NoticeTranslator
@@ -64,6 +66,9 @@ internal class FailureNotices(
 
     /** The last failure of a source the current song is pinned to: the request and its reason. */
     var pinnedFailure: Pair<String, String>? = null
+
+    /** What the sources said about the song that is being started. */
+    val reasons = FailureReasons()
 
     /**
      * Tells the user that [title] could not be played. The foreground app shows an in-app message.
@@ -157,6 +162,13 @@ internal class FailureNotices(
         // A pinned source's own reason, for example "Lossless FLAC has no stream for this song".
         val pinnedReason = pinnedFailure?.takeIf { it.first == query && pinnedProvider != null }?.second
         pinnedFailure = null
+        // Direct and the sources that use the Spotify login all fail then, each with words of its own.
+        val signedOut = !offline && SpotifyTokenProvider.sessionRefused.value
+        val reason = when {
+            offline -> Lang.t("No internet access")
+            signedOut -> Lang.t(SpotifyAgain.SIGNED_OUT)
+            else -> reasons.text(query)
+        }
         if (isAppForeground()) {
             if (signIn == null && pin !is PluginRoutes.Pin.None && pinnedSong != null && !directRateLimited && !offline) {
                 // The song has a source chosen under This song and that source did not play it.
@@ -164,7 +176,7 @@ internal class FailureNotices(
                 // The reason can be the source's own text, so it is shown in the app's language.
                 NoticeTranslator.show(
                     appContext,
-                    pinnedReason ?: Lang.t("The chosen source didn't play it"),
+                    pinnedReason ?: reason ?: Lang.t("The chosen source didn't play it"),
                     AppNoticeKind.WARNING,
                     // Longer than other warnings, so there is time to reach the button.
                     PINNED_FAILURE_NOTICE_MS,
@@ -182,6 +194,8 @@ internal class FailureNotices(
                         extensionName = signIn.extensionName,
                     ),
                 )
+            } else if (signedOut) {
+                ExtensionEvents.emit(ExtensionEvent.SignedOut)
             } else if (directRateLimited) {
                 PlaybackStart.notifyDirectRateLimited(false, false, true)
             } else if (!offline && DirectDeviceVerdict.declined(appContext) &&
@@ -193,12 +207,12 @@ internal class FailureNotices(
             } else if (!offline && !signedIn(appContext) && !PluginRoutes.streamRouted(query)) {
                 ExtensionEvents.emit(ExtensionEvent.NoSource)
             } else {
-                ExtensionEvents.emit(ExtensionEvent.PlaybackUnavailable)
+                ExtensionEvents.emit(ExtensionEvent.PlaybackUnavailable(reason.orEmpty(), pinnedSong.takeUnless { offline }))
             }
         } else if (directRateLimited) {
             postRateLimit(appContext, title, PlaybackStart.backoffRemainingSeconds(), waitingToRetry = false)
         } else {
-            postCouldNotPlay(appContext, title)
+            postCouldNotPlay(appContext, title, reason.orEmpty())
         }
     }
 
@@ -221,12 +235,13 @@ internal class FailureNotices(
 
     /**
      * Says once, while the app is on screen, that servers do not answer: one message for the whole
-     * outage, however many songs and tries it takes. Must run on the main thread.
+     * outage, however many songs and tries it takes. It names the server when the source of the song
+     * of [query] said what happened. Must run on the main thread.
      */
-    fun showOutage() {
+    fun showOutage(query: String) {
         if (outageShown || !isAppForeground()) return
         outageShown = true
-        AppNotice.show(Lang.t("The server did not answer"))
+        AppNotice.show(reasons.text(query) ?: Lang.t("The server did not answer"))
     }
 
     /** Songs play again, so the next outage is a new one. */
@@ -272,8 +287,9 @@ internal class FailureNotices(
         post(appContext, Lang.view("Direct playback rate-limited"), content)
     }
 
-    private fun postCouldNotPlay(appContext: Context, title: String) {
-        post(appContext, Lang.view("Couldn't play this track"), title.ifBlank { "Spotishit" })
+    private fun postCouldNotPlay(appContext: Context, title: String, reason: String = "") {
+        val text = listOf(title, Lang.view(reason)).filter { it.isNotBlank() }.joinToString(" — ")
+        post(appContext, Lang.view("Couldn't play this track"), text.ifBlank { "Spotishit" })
     }
 
     /**

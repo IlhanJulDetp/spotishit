@@ -80,6 +80,7 @@ import com.music.spotui.ui.components.StorageBar
 import com.music.spotui.ui.components.StorageColors
 import com.music.spotui.ui.components.StoragePart
 import com.music.spotui.ui.components.rememberPermissionQuestion
+import com.music.spotui.ui.immersive.behindGlass
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.ZiroRed
@@ -161,7 +162,7 @@ fun DownloadsScreen(navController: NavController) {
     val leadItems by remember { derivedStateOf { 2 + if (now.running.isEmpty()) 0 else now.running.size + 1 } }
     PreloadTrackRowArtwork(listState, shownSongs, headerRows = leadItems)
     val playing = remember(shownSongs) {
-        derivedStateOf { player.currentSongId.value.let { id -> shownSongs.any { it.id == id } } && player.currentSongPlayingState.value }
+        derivedStateOf { player.currentSongPlayingState.value && player.playsFrom(shownSongs, DownloadedList) }
     }
     val play: () -> Unit = { playOrToggleCollection(player, shownSongs, DownloadedList, context) }
     // Whether the songs of the cache are being looked through, to play them.
@@ -170,7 +171,7 @@ fun DownloadsScreen(navController: NavController) {
     Box(Modifier.fillMaxSize().background(pageBackground())) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
             contentPadding = pagePadding(bottom = bottomInset, toEdge = true),
         ) {
             playlistFindBarItem(reveal = findReveal, queryState = query, paletteState = palette, topColor = DownloadedLook.top)

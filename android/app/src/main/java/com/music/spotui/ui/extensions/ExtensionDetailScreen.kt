@@ -88,6 +88,7 @@ import com.music.spotui.extensions.ExtensionListing
 import com.music.spotui.extensions.ExtensionPhase
 import com.music.spotui.extensions.ExtensionStore
 import com.music.spotui.extensions.ExtensionTexts
+import com.music.spotui.extensions.SAME_ID_MARK
 import com.music.spotui.orpheon.OrpheonPages
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.orpheon.OrpheonSetting
@@ -147,20 +148,23 @@ internal fun ExtensionDetailBody(
     onOpenDebug: (String) -> Unit = {},
 ) {
     // Messages this extension writes itself are shown while its page is open (ExtensionAttention).
-    DisposableEffect(extensionId) {
-        ExtensionAttention.pageOpened(extensionId)
-        onDispose { ExtensionAttention.pageClosed(extensionId) }
+    val ownId = extensionId.substringBefore(SAME_ID_MARK)
+    DisposableEffect(ownId) {
+        ExtensionAttention.pageOpened(ownId)
+        onDispose { ExtensionAttention.pageClosed(ownId) }
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by store.state.collectAsState()
     val listing = remember(state, extensionId) {
-        (state.installed + state.discover + state.found + state.advanced).firstOrNull { it.id == extensionId }
+        val all = state.installed + state.discover + state.found + state.advanced
+        // One of several with the same id has the id itself as soon as it is installed.
+        all.firstOrNull { it.id == extensionId } ?: all.firstOrNull { it.id == ownId }
     }
     val host = SpotishitPlugins.host
     val holder = remember(host) { host?.let(::PluginDetailStateHolder) }
     val detail = holder?.state?.collectAsState()?.value
-    KeepDetailRead(extensionId, listing, holder, detail)
+    KeepDetailRead(ownId, listing, holder, detail)
     val technicalOpen = rememberSaveable { mutableStateOf(false) }
     val questions = remember { DetailQuestions() }
     if (listing == null) {
@@ -998,6 +1002,7 @@ private fun ExtensionFixCard(
                     ExtensionIssues.Fix.SIGN_IN -> StorePill(Lang.t("Sign in"), primary = true, onClick = onSignIn)
                     ExtensionIssues.Fix.RUN_CHECK -> StorePill(Lang.t("Run check"), primary = true, onClick = onSignIn)
                     ExtensionIssues.Fix.SET_UP -> Unit
+                    ExtensionIssues.Fix.REMOVE -> StorePill(Lang.t("Remove"), primary = false, danger = true, onClick = onRemove)
                     ExtensionIssues.Fix.OPEN -> if (listing.phase !is ExtensionPhase.Broken) {
                         StorePill(Lang.t("Debug console"), primary = false, onClick = onOpenDebug)
                     }

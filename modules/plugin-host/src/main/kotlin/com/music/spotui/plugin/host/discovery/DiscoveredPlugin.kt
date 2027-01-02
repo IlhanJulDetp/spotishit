@@ -63,6 +63,8 @@ data class DiscoveredPlugin(
     val listenerSites: Boolean = false,
     /** Whether the bundle declared that it returns lossless audio (manifest `lossless`); null when not declared. */
     val declaresLossless: Boolean? = null,
+    /** Whether the bundle declared that it returns Dolby Atmos (manifest `atmos`). */
+    val declaresAtmos: Boolean = false,
     /** What the listener has to do before the bundle serves audio (manifest `setup`); null when nothing. */
     val setup: ExtensionSetup? = null,
 ) {

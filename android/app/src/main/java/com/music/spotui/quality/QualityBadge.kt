@@ -125,13 +125,13 @@ fun QualityBadge(
             } else if (mark == QualityMark.LOSSY) {
                 QualityMarkIcon(QualityMark.LOSSY, shown, Modifier.size(markSize))
                 Spacer(Modifier.width(4.dp))
-            } else if (shownPlace == QualityPlace.STREAM) {
+            } else if (shownPlace == QualityPlace.STREAM && shownSource.isNotEmpty()) {
                 Spacer(Modifier.size(6.dp).clip(CircleShape).background(shown))
                 Spacer(Modifier.width(6.dp))
             }
             if (shownTier == QualityTier.NONE && mark == QualityMark.LOSSY) {
                 lossyWord()
-                separator()
+                if (shownSource.isNotEmpty()) separator()
             }
             if (shownTier != QualityTier.NONE) {
                 Text(
@@ -152,8 +152,9 @@ fun QualityBadge(
                     Spacer(Modifier.width(4.dp))
                     lossyWord()
                 }
-                separator()
+                if (shownSource.isNotEmpty()) separator()
             }
+            if (shownSource.isEmpty()) return@Row
             if (shownPlace != QualityPlace.STREAM) {
                 PlaceIcon(shownPlace, shown, Modifier.size(markSize * 1.1f))
                 Spacer(Modifier.width(5.dp))

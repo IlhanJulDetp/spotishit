@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -91,6 +92,7 @@ import com.music.spotui.data.preferences.getRecentItems
 import com.music.spotui.data.preferences.isSongLiked
 import com.music.spotui.data.preferences.recentAlbum
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.home.homeEdge
 import com.music.spotui.local.LocalChips
 import com.music.spotui.local.LocalGroupRow
 import com.music.spotui.local.LocalGroupedCard
@@ -116,6 +118,15 @@ import com.music.spotui.ui.components.SheetKeyboardInset
 import com.music.spotui.ui.components.offlineUnavailableContent
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIds
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.CategoryTile
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.PageTitle
+import com.music.spotui.ui.immersive.RoundAction
+import com.music.spotui.ui.immersive.RoundButton
+import com.music.spotui.ui.immersive.Segments
+import com.music.spotui.ui.immersive.ShelfHeading
+import com.music.spotui.ui.immersive.coverColumns
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
@@ -539,7 +550,11 @@ internal fun LocalSearchScreen(
                     onTextChange = { text = it },
                 )
             }
-            item { LocalChips(listOf(LOCAL, PODCASTS), kind, Modifier.padding(top = 4.dp)) { kind = it } }
+            item {
+                val kinds = listOf(LOCAL, PODCASTS)
+                if (immersive) Segments(kinds, kinds.indexOf(kind), { kind = kinds[it] }, Modifier.acrossPage().padding(horizontal = Gutter, vertical = 6.dp))
+                else LocalChips(kinds, kind, Modifier.padding(top = 4.dp)) { kind = it }
+            }
             if (radio && q.isEmpty() && kind == LOCAL) {
                 item { LiveRadioRow(Modifier.padding(top = gap)) { navController.navigate(Routes.Radio.route) } }
             }
@@ -553,7 +568,7 @@ internal fun LocalSearchScreen(
                         text = Lang.t("Search songs, albums and artists on this phone."),
                         color = ZiroTextSecondary,
                         fontSize = 14.5.sp,
-                        modifier = Modifier.padding(top = gap).padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(top = gap).padding(horizontal = homeEdge, vertical = 6.dp),
                     )
                 }
                 val recent = snapshot.recentlyAdded.take(5)
@@ -1003,9 +1018,9 @@ fun BrowseAllSection(
         if (showRadio) add(Triple(LIVE_RADIO_TILE, LiveRadioColor, ""))
     }
     val tiles = own + browseCategories
-    val columns = columnsOnPage(2, atMost = 4)
+    val columns = if (immersive) coverColumns(atMost = 4) else columnsOnPage(2, atMost = 4)
     Column(modifier = Modifier.acrossPage().fillMaxWidth()) {
-        Text(
+        if (immersive) ShelfHeading("Browse all", Modifier.padding(top = 6.dp, bottom = 2.dp)) else Text(
             text = "Browse all",
             color = ZiroTextPrimary,
             fontSize = 22.sp,
@@ -1016,7 +1031,7 @@ fun BrowseAllSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp, 4.dp),
+                    .tileRow(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 rowItems.forEach { (name, color, query) ->
@@ -1040,12 +1055,15 @@ fun BrowseAllSection(
     }
 }
 
+/** The gaps around a row of tiles. */
+private fun Modifier.tileRow(): Modifier = if (immersive) padding(horizontal = Gutter, vertical = 6.dp) else padding(8.dp, 4.dp)
+
 /** The Live radio tile by itself, as wide as it is among the other tiles. */
 @Composable
 private fun LiveRadioRow(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val columns = columnsOnPage(2, atMost = 4)
+    val columns = if (immersive) coverColumns(atMost = 4) else columnsOnPage(2, atMost = 4)
     Row(
-        modifier = modifier.acrossPage().fillMaxWidth().padding(8.dp, 4.dp),
+        modifier = modifier.acrossPage().fillMaxWidth().tileRow(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BrowseCategoryTile(LIVE_RADIO_TILE, LiveRadioColor, "", Modifier.weight(1f), R.drawable.radio_live, onClick)
@@ -1076,6 +1094,7 @@ private fun BrowseCategoryTile(
             value = runCatching { com.music.spotui.data.api.BrowseTileImages.coverFor(context, query) }.getOrDefault("")
         }
     }
+    if (immersive) return CategoryTile(name, color, cover, iconRes, modifier, onClick)
     Box(
         modifier = modifier
             .height(96.dp)
@@ -1124,6 +1143,10 @@ private fun BrowseCategoryTile(
 
 @Composable
 fun SearchTopBar() {
+    if (immersive) return Row(Modifier.acrossPage().fillMaxWidth().padding(start = Gutter, end = Gutter, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        PageTitle(Lang.t("Search"), Modifier.weight(1f))
+        RoundAction(rememberVectorPainter(com.music.spotui.codes.SpotifyCodeIcon), Lang.t("Scan a Spotify Code"), RoundButton, filled = false) { com.music.spotui.codes.SpotifyCodeState.scan() }
+    }
     Row(horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1157,11 +1180,13 @@ fun SearchStickyBar(
     onTextChange: (String) -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
-    val shape = LookUi.round(10f)
+    val shape = LookUi.round(if (immersive) 14f else 10f)
     val baseModifier = Modifier
+        // What scrolls by is covered up to the edges of the page.
+        .then(if (immersive) Modifier.background(AppBackground) else Modifier)
         .acrossPage()
         .fillMaxWidth()
-        .padding(10.dp)
+        .padding(if (immersive) Gutter else 10.dp, if (immersive) 8.dp else 10.dp)
         .clip(shape)
         .height(55.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         .themedBackground(ZiroSurfaceSoft, shape)
@@ -1182,7 +1207,8 @@ fun SearchStickyBar(
     ){
         Icon(
             painterResource(id = R.drawable.ic_search_big),
-            tint = ZiroTextPrimary,
+            tint = if (immersive) ZiroTextSecondary else ZiroTextPrimary,
+            modifier = if (immersive) Modifier.padding(start = 6.dp).size(22.dp) else Modifier,
             contentDescription = "")
 
         TextField(

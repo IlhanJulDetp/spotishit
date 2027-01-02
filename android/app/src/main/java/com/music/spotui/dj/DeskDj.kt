@@ -12,6 +12,7 @@
 package com.music.spotui.dj
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.music.spotui.desk.DeskMedia
 import com.music.spotui.desk.DeskRows
@@ -29,6 +30,9 @@ import java.io.File
 internal object DeskDj {
     /** The id of the DJ's row in the library. */
     val LIBRARY_ID: String get() = DjUi.LIBRARY_ID
+
+    /** Where the settings of the DJ are, for those who tell a computer about changes. */
+    fun store(context: Context): SharedPreferences = context.getSharedPreferences(DjSettings.PREFS, Context.MODE_PRIVATE)
 
     /** Whether the DJ speaks its lines. */
     fun talks(context: Context): Boolean = DjSettings(context).voice()
@@ -55,7 +59,9 @@ internal object DeskDj {
             }
             "thumb" -> JSONObject().also {
                 val track = track(body) ?: return@also
-                engine.thumb(course, track, laneOf(body.optString("lane"), course.mood), body.optBoolean("up"))
+                // Without "up" the listener takes it back. One that was given while the phone was away has no kind of set.
+                if (body.isNull("up")) engine.unthumb(track.sid)
+                else engine.thumb(course, track, if (body.has("lane")) laneOf(body.optString("lane"), course.mood) else -1, body.optBoolean("up"))
             }
             "settings" -> settings(context, engine, body.optJSONObject("set"))
             "say" -> JSONObject().put("voice", say(context, engine, pairId, body.optString("text").take(MOST_LETTERS)))
@@ -107,10 +113,15 @@ internal object DeskDj {
     private fun settings(context: Context, engine: DjEngine, changes: JSONObject?): JSONObject {
         if (changes != null) {
             DjBackup.change(context, changes)
+            changes.optJSONObject("choices")?.optString("vibe")?.takeIf { it in DjMood.PRESETS }?.let(engine::prefer)
             engine.voiceChanged()
             DjLlm.MISSING.clear()
         }
-        return DjBackup.collect(context)
+        val answer = DjBackup.collect(context)
+        DjMood.parse(engine.settings.moodLine())?.name?.takeIf { it in DjMood.PRESETS }?.let { answer.getJSONObject("choices").put("vibe", it) }
+        // A computer takes what is missing here as taken back, so without all of them it gets none.
+        runCatching { engine.thumbsBySong() }.onSuccess { answer.put("thumbs", JSONObject(it)) }
+        return answer
             .put("name", DjEngine.profileFirstName())
             .put("voices", if (DjOfflineVoice.isAvailable(context)) JSONArray(DjOfflineVoice.NAMES) else JSONArray())
     }

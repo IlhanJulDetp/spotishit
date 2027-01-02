@@ -63,6 +63,9 @@ import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.cache.FeedSnapshotCache
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.home.HomeCardBody
+import com.music.spotui.home.HomeShelfTitle
+import com.music.spotui.home.homeEdge
 import com.music.spotui.podcast.EpisodeInfo
 import com.music.spotui.podcast.EpisodePages
 import com.music.spotui.podcast.Podcasts
@@ -72,6 +75,7 @@ import com.music.spotui.podcast.pictureOf
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.CardText
 import com.music.spotui.ui.components.tallestText
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.podcast.FeedEpisode
 import com.music.spotui.ui.podcast.FeedHeading
 import com.music.spotui.ui.podcast.episodeMeta
@@ -579,14 +583,15 @@ internal fun feedRows(sections: List<FacetSection>): List<FeedRow> {
 @Composable
 private fun FacetSectionView(navController: NavController, section: FacetSection) {
     if (section.title.isNotBlank()) {
-        FeedHeading(section.title, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
+        if (immersive) HomeShelfTitle(section.title)
+        else FeedHeading(section.title, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
     }
     if (section.episodesOnly) {
         EpisodeList(navController, section.items.filterIsInstance<FacetItem.Episode>())
         return
     }
     val textHeight = facetTextHeight(section.items)
-    LazyRow(contentPadding = PaddingValues(10.dp, 0.dp)) {
+    LazyRow(contentPadding = PaddingValues(homeEdge - 6.dp, 0.dp)) {
         items(
             count = section.items.size,
             key = { i ->
@@ -635,16 +640,10 @@ private fun ContinueListening(navController: NavController) {
     val shelf = remember(shelfRevision) { FreeAudiobooks.shelf(context) }
     if (shelf.isEmpty()) return
     val progress = remember(shelf, progressRevision) { shelf.associate { it.ref.id to FreeAudiobooks.shelfProgress(context, it) } }
-    Text(
-        text = Lang.t("Continue listening"),
-        color = ZiroTextPrimary,
-        fontSize = 21.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp),
-    )
+    HomeShelfTitle(Lang.t("Continue listening"))
     val cards = remember(shelf) { shelf.map { FacetItem.Show(it.ref.id, it.ref.title, it.ref.author, it.ref.cover, audiobook = true) } }
     val textHeight = facetTextHeight(cards)
-    LazyRow(contentPadding = PaddingValues(10.dp, 0.dp)) {
+    LazyRow(contentPadding = PaddingValues(homeEdge - 6.dp, 0.dp)) {
         items(
             count = shelf.size,
             key = { i -> "continue-${shelf[i].ref.id}" },
@@ -670,12 +669,15 @@ private fun FacetItem.subtitle(): String = when (this) {
 
 /** What every [FacetCard] of a shelf with [items] keeps free for its texts. */
 @Composable
-internal fun facetTextHeight(items: List<FacetItem>): Dp = tallestText(items, homeCard().width - 12.dp) { item ->
-    listOfNotNull(
-        (item as? FacetItem.Show)?.topics?.takeIf { it.isNotEmpty() }?.let { CardText(Lang.name(it), 11f, 16f, atMost = 1) },
-        CardText(Lang.name(item.name), 13f, 18f, weight = FontWeight.SemiBold),
-        CardText(item.subtitle(), 11f, 16f),
-    )
+internal fun facetTextHeight(items: List<FacetItem>): Dp {
+    val card = homeCard()
+    return tallestText(items, card.cover) { item ->
+        listOfNotNull(
+            (item as? FacetItem.Show)?.topics?.takeIf { it.isNotEmpty() }?.let { CardText(Lang.name(it), card.line, card.lineHeight, atMost = 1) },
+            CardText(Lang.name(item.name), card.title, card.title + 5f, weight = FontWeight.SemiBold),
+            CardText(item.subtitle(), card.line, card.lineHeight),
+        )
+    }
 }
 
 @Composable
@@ -686,13 +688,7 @@ internal fun FacetCard(item: FacetItem, progress: Float? = null, textHeight: Dp 
     val round = item is FacetItem.Artist
     val card = homeCard()
     val side = if (round) Alignment.CenterHorizontally else Alignment.Start
-    Column(
-        horizontalAlignment = side,
-        modifier = Modifier
-            .width(card.width)
-            .padding(6.dp)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() },
-    ) {
+    HomeCardBody("${item.name}, ${item.subtitle()}", round, onClick) {
         Box {
             com.music.spotui.ui.components.ResilientArtworkImage(
                 url = item.image,
@@ -720,14 +716,14 @@ internal fun FacetCard(item: FacetItem, progress: Float? = null, textHeight: Dp 
         Spacer(Modifier.height(6.dp))
         Column(Modifier.heightIn(min = textHeight), horizontalAlignment = side) {
             if (item is FacetItem.Show && item.topics.isNotEmpty()) {
-                Text(Lang.name(item.topics), color = ZiroTextSecondary, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Lang.name(item.topics), color = ZiroTextSecondary, fontSize = card.line.sp, lineHeight = card.lineHeight.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
                 text = Lang.name(item.name),
                 color = ZiroTextPrimary,
-                fontSize = 13.sp,
+                fontSize = card.title.sp,
                 // The page's own 24 sp would set the two lines of a long text far apart.
-                lineHeight = 18.sp,
+                lineHeight = (card.title + 5f).sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -736,8 +732,8 @@ internal fun FacetCard(item: FacetItem, progress: Float? = null, textHeight: Dp 
             Text(
                 text = item.subtitle(),
                 color = ZiroTextSecondary,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
+                fontSize = card.line.sp,
+                lineHeight = card.lineHeight.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (round) TextAlign.Center else TextAlign.Start,

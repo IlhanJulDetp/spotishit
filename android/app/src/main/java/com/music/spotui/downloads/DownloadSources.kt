@@ -256,6 +256,7 @@ object DownloadSources {
                 current.copy(verdict = verdict.kind.name).also { map(app)[url] = it }
             }
             bumpRevision()
+            com.music.spotui.extensions.VerifiedQuality.note(updated.providerId, url, verdict.kind)
             writer.execute { save(app) }
             Log.i(TAG, "download check ${updated.name}: ${verdict.kind} (${verdict.label})")
         }

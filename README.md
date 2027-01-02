@@ -157,9 +157,11 @@ and share the background caching, so no single one receives every request.
 
 The extension store's **Top charts** order extensions by how many Spotishit installations listed
 them as installed in the last 30 days. To be counted, the app sends the ids of its installed
-extensions, a random installation id made on the device and the app version to
+extensions, which of them returned verified lossless or Dolby Atmos audio on the device, a random
+installation id made on the device and the app version to
 `obeliskbots.us/spotishit/api/extensions/inventory`, at most once a day or a minute after the list
-changes. No account, song or device details are sent. **Count my extensions in Top charts** in the
+changes. No account, song or device details are sent. An extension is listed for a quality once three
+different songs of it were verified on the device, or on three devices that take part. **Count my extensions in Top charts** in the
 store's settings turns the report off; the charts are still shown.
 
 Spotishit does not bundle any content extension in its source. Extensions are separate software,
@@ -253,7 +255,8 @@ came from:
 - **[Revera](https://github.com/caruno-git/Revera)** by caruno-git and contributors (GPL-3.0).
   Spotishit's podcasts (show pages, episodes and episode audio) and complete artist
   discographies adapt Revera's catalog requests and show page layout, and lyrics translation
-  adapts its whole-song translation request. Revera is also the reference for queue tools.
+  adapts its whole-song translation request. Revera is also the reference for queue tools, and its
+  immersive player, like BitChord's, for the Immersive look of Now Playing.
 - **[Spicy EX](https://github.com/amarinne/spicy-ex)** (AGPL-3.0) and
   **[HyperGlow](https://github.com/amarinne/hyperglow)** (GPL-3.0) by amarinne. The look of the
   lyrics in Android Auto and of the lock screen player follows theirs; the code is Spotishit's own.

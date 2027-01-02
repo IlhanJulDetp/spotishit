@@ -24,6 +24,7 @@ import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyPlaybackContext
 import com.music.spotui.play.LocalShuffle
+import com.music.spotui.stream.PlaybackQueue
 import com.music.spotui.tvsync.PairedTv
 import com.music.spotui.tvsync.TvCast
 import java.util.concurrent.CopyOnWriteArrayList
@@ -210,6 +211,26 @@ class RemoteFollowTest {
         assertEquals(4, sentList.getJSONObject("context").getJSONArray("pages").getJSONObject(0).getJSONArray("tracks").length())
         assertEquals(c.url, sentList.getJSONObject("options").getJSONObject("skip_to").getString("track_uri"))
         assertEquals("nothing started on the phone", "", SongPlayer.currentRequest)
+    }
+
+    /** The report (#49): a song added here waited on the phone, while the desktop went on with its list. */
+    @Test
+    fun aSongAddedToTheQueueIsSentToTheDesktop() {
+        followDesktop()
+        assertTrue(PlaybackQueue.enqueue(state, old))
+        assertEquals(2, PlaybackQueue.enqueueAll(state, listOf(b, song(9, "own file"), d)))
+        PlaybackQueue.playNext(state, listOf(old), false)
+        assertFalse("nothing to send", PlaybackQueue.enqueue(state, song(9, "own file")))
+        await { sent.size == 4 }
+        assertEquals(List(4) { "add_to_queue" }, sent.map { it.first })
+        assertEquals(
+            listOf(old, b, d, old).map { com.music.spotui.connect.protocol.JsonCodec.obj("uri" to it.url) },
+            sent.map { it.second["track"] },
+        )
+        assertEquals("the list shown is the desktop's", listOf(b, c, d), state.queue.value)
+
+        follow(playback(c, next = listOf(old, d))) { state.queue.value == listOf(c, old, d) }
+        assertEquals(listOf(c, old, d), state.queue.value)
     }
 
     /** A state from before a command does not show the old state again, a refused command does. */

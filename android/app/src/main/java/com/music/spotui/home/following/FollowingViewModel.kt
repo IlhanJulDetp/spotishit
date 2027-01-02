@@ -85,8 +85,13 @@ class FollowingViewModel @Inject constructor(
         viewModelScope.launch { songs(context, release).let { if (it.isEmpty()) failed() else act(it) } }
     }
 
-    /** Whether the current song is one of [release]. */
-    fun isCurrent(release: FollowedRelease): Boolean = release.facts?.songs?.contains(current.songId.value) == true
+    /** Whether the music plays from [release]; see [CurrentSongState.playsFrom]. */
+    fun isCurrent(release: FollowedRelease): Boolean {
+        val songs = release.facts?.songs ?: return false
+        return current.songId.value in songs && current.isStartedFrom(null, listFor(release)) { songs }
+    }
+
+    private fun listFor(release: FollowedRelease) = PhoneList(release.name, albumRoute(release.name, release.artistLine, id = release.id))
 
     fun isPlaying(release: FollowedRelease): Boolean = isCurrent(release) && current.playingState.value
 
@@ -109,7 +114,7 @@ class FollowingViewModel @Inject constructor(
     }
 
     private fun start(context: Context, release: FollowedRelease, songs: List<SongsModel>) {
-        val list = PhoneList(release.name, albumRoute(release.name, release.artistLine, id = release.id))
+        val list = listFor(release)
         current.replaceQueueByUser(songs, list = list)
         current.nameStartedList(list)
         val hidden = HiddenSongs.hiddenIn(HiddenSongs.ANY_ALBUM)

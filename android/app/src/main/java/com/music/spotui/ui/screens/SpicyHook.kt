@@ -13,6 +13,7 @@ package com.music.spotui.ui.screens
 
 import android.content.Context
 import android.view.View
+import com.music.spotui.lyrics.LyricsRoom
 import com.music.spotui.lyrics.SpicyLyrics
 
 /**
@@ -28,6 +29,10 @@ object SpicyHook {
         album: String,
         action: () -> Unit,
     ): (Context) -> View = { context -> SpicyLyrics.build(context, inline, action, title, artist, album) }
+
+    /** The lines alone, for lyrics that open inside Now Playing in [room]. */
+    fun lines(room: LyricsRoom, title: String, artist: String, album: String): (Context) -> View =
+        { context -> SpicyLyrics.lines(context, room, title, artist, album) }
 
     fun bind(
         title: String,

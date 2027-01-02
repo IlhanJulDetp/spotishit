@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -94,9 +95,17 @@ import com.music.spotui.preview.ArtistPreviewCard
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.CardText
 import com.music.spotui.ui.components.SongOptionsSheet
+import com.music.spotui.ui.components.glassBackdrop
+import com.music.spotui.ui.components.rememberGlassBackdrop
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIds
 import com.music.spotui.ui.components.tallestText
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ImmersiveArtistButtons
+import com.music.spotui.ui.immersive.ImmersiveArtistPhoto
+import com.music.spotui.ui.immersive.LatestRelease
+import com.music.spotui.ui.immersive.SongColumns
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistAboutRoute
 import com.music.spotui.ui.navigation.artistEventsRoute
@@ -167,7 +176,7 @@ private fun PageUnknown(overview: Response<ArtistOverviewModel>, name: String, i
 private const val RING_AFTER_MS = 50L
 
 /** What an artist's page does when something on it is tapped. */
-private class ArtistActions(
+internal class ArtistActions(
     private val context: Context,
     private val navController: NavController,
     private val model: ArtistViewModel,
@@ -179,7 +188,7 @@ private class ArtistActions(
     /** Plays the artist from the start, or pauses and continues while one of the page's songs is the current one. */
     fun play() {
         if (songs.isEmpty()) return
-        val current = songs.any { PlaybackTransitionGuard.isCurrent(it, model.currentSongId.value) }
+        val current = model.playsFrom(songs)
         if (current) {
             model.continueQueue(songs)
             model.setPlaying(!model.currentSongPlayingState.value)
@@ -255,16 +264,20 @@ private fun ArtistPage(navController: NavController, model: ArtistViewModel, ove
     val places = rememberHeaderPlaces(list, pageWidth)
     val color = remember(artist.avatarColor, artist.avatarImage) { headerColor(artist.avatarColor.takeIf { artist.avatarImage.isNotBlank() }) }
     // A page that is wider than tall takes the wide picture, a phone the square one.
-    val photo = if (widePageWidth() > 0.dp) artist.headerImage else artist.avatarImage.ifBlank { artist.headerImage }
+    val photo = if (widePageWidth() > 0.dp) artist.headerImage.ifBlank { if (immersive) artist.avatarImage else "" } else artist.avatarImage.ifBlank { artist.headerImage }
 
     var tab by rememberSaveable { mutableStateOf(PageTab.MUSIC) }
     val tabs = if (artist.events.isEmpty()) emptyList() else PageTab.entries
     val open = if (tabs.isEmpty()) PageTab.MUSIC else tab
     val scope = rememberCoroutineScope()
 
+    val glass = if (immersive) rememberGlassBackdrop() else null
     Box(Modifier.toWindowEdge().clipToBounds().offWindowEdge().fillMaxSize()) {
-        ArtistBackdrop(photo, color, places, Modifier.toWindowEdge())
-        ArtistList(list, artist, songs, places, column, open, tabs.isNotEmpty(), model, actions, navController, onBadge = { badgeOpen = true }) { menuSong = it }
+        // What the glass of the bar shows is drawn through its layer.
+        Box(if (glass == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().glassBackdrop(glass)) {
+            if (glass == null) ArtistBackdrop(photo, color, places, Modifier.toWindowEdge()) else ImmersiveArtistPhoto(photo, color, places, Modifier.toWindowEdge())
+            ArtistList(list, artist, songs, places, column, open, tabs.isNotEmpty(), model, actions, navController, onBadge = { badgeOpen = true }) { menuSong = it }
+        }
         if (tabs.isNotEmpty()) {
             ArtistTabs(tabs.map { Lang.t(it.label) }, tabs.indexOf(open), places) { index ->
                 // Under a header that is gone, the other tab begins right below the bar.
@@ -279,6 +292,7 @@ private fun ArtistPage(navController: NavController, model: ArtistViewModel, ove
             onBack = { navController.navigateUp() },
             // An artist found by the name alone has no address, and with it nothing that a menu could offer.
             onMenu = if (artist.id.isBlank()) null else ({ menuOpen = true }),
+            glass = glass,
         )
     }
 }
@@ -306,13 +320,14 @@ private fun rememberHeaderPlaces(list: LazyListState, pageWidth: Dp): HeaderPlac
         with(density) {
             val bar = status + BarHeight.roundToPx()
             // Room for the name below the bar stays also in a low window.
-            val photo = min(pageWidth * 0.75f, TallestPhoto).roundToPx().coerceAtMost(window / 2).coerceAtLeast(bar + 96.dp.roundToPx())
+            val photo = (if (immersive) min(pageWidth, ImmersivePhoto) else min(pageWidth * 0.75f, TallestPhoto)).roundToPx().coerceAtMost(if (immersive) window * 3 / 5 else window / 2).coerceAtLeast(bar + 96.dp.roundToPx())
             HeaderPlaces(photo, bar, list, measured)
         }
     }
 }
 
 private val TallestPhoto = 360.dp
+private val ImmersivePhoto = 480.dp
 
 /** Everything on an artist's page that scrolls: the header without its photo, and the sections of the tab [open]. */
 @Composable
@@ -352,6 +367,8 @@ private fun ArtistList(
                         if (artist.eventCount > SHOWN_EVENTS) ListPill("See all events", actions::openEvents)
                     }
                 }
+            } else if (immersive) {
+                immersiveSections(artist, songs, unavailable, kind, { kind = it }, card, column, model, actions, onMenu)
             } else {
                 popular(artist, songs, unavailable, allSongs, { steps.begin { allSongs = !allSongs } }, model, actions, onMenu)
                 releases(artist, kind, { steps.begin { kind = it } }, actions)
@@ -364,6 +381,63 @@ private fun ArtistList(
         }
     }
 }
+
+/** The sections of an artist in the Immersive structure: the songs in columns, then shelves, and who the artist is at the end. */
+private fun LazyListScope.immersiveSections(
+    artist: ArtistOverviewModel,
+    songs: List<SongsModel>,
+    unavailable: Set<Int>,
+    kind: ReleaseKind?,
+    onKind: (ReleaseKind?) -> Unit,
+    card: Dp,
+    column: Dp,
+    model: ArtistViewModel,
+    actions: ArtistActions,
+    onMenu: (SongsModel) -> Unit,
+) {
+    val latest = artist.leadingReleases.firstOrNull { it.spotifyId == artist.latestReleaseId && it.spotifyId.isNotEmpty() }
+    if (latest != null) item(key = "latest") { LatestRelease(latest) { actions.openRelease(latest) } }
+    if (songs.isNotEmpty()) item(key = "popular") {
+        SectionHeading("Top songs", onShowAll = if (artist.id.isBlank()) null else ({ actions.openDiscography(songs = true) }))
+        SongColumns(songs, rememberPageWidth()) { index ->
+            val song = songs[index]
+            ArtistSongRow(
+                song = song,
+                place = null,
+                line = artist.topTracks.getOrNull(index)?.playcount?.let(::playsText) ?: song.singer,
+                current = PlaybackTransitionGuard.isCurrent(song, model.currentSongId.value),
+                playing = model.currentSongPlayingState.value,
+                unavailable = song.id in unavailable,
+                onPlay = { actions.playRow(index) },
+                onQueue = null,
+                onMenu = { onMenu(song) },
+            )
+        }
+    }
+    val leading = artist.leadingReleases.ifEmpty { artist.popularReleases }.ifEmpty { artist.discography }
+    val all = artist.discography.ifEmpty { artist.popularReleases }
+    if (leading.isNotEmpty()) item(key = "releases") {
+        val kinds = ReleaseKind.among(leading + all)
+        val chosen = kind?.takeIf { it in kinds }
+        SectionHeading("Popular releases", below = if (kinds.size > 1) BelowHeading else AboveCards, onShowAll = if (artist.id.isBlank()) null else ({ actions.openDiscography(songs = false) }))
+        if (kinds.size > 1) {
+            ChipRow(Modifier.padding(bottom = AboveCards)) {
+                PageChip(Lang.t("All"), chosen == null, { onKind(null) })
+                kinds.forEach { PageChip(Lang.t(it.label), chosen == it, { onKind(it) }) }
+            }
+        }
+        CardRow(shownReleases(leading, all, chosen, SHELF_RELEASES), { it.spotifyId.ifEmpty { it.name } }) { release ->
+            PageCard(release.coverUri, card, { actions.openRelease(release) }, title = release.name, text = releaseLine(release))
+        }
+    }
+    playlists("featuring", artist.featuring, card, named = false, actions) { Lang.format("Featuring {}", artist.name) }
+    playlists("own playlists", artist.ownPlaylists, card, named = true, actions) { Lang.t("Artist Playlists") }
+    others(artist, card, actions)
+    about(artist, column, actions)
+}
+
+/** How many releases the shelf of an artist holds. */
+private const val SHELF_RELEASES = 16
 
 /** The space below the last part of the page. */
 private val EndSpace = 40.dp
@@ -392,6 +466,28 @@ private fun ArtistHeader(
             onBadge = onBadge,
             modifier = Modifier.onSizeChanged { places.nameTop = places.photo - it.height },
         )
+    }
+    if (immersive) {
+        Text(
+            listenersText(artist.monthlyListeners),
+            color = ZiroTextPrimary.copy(alpha = 0.66f),
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter),
+        )
+        val shuffled = ShuffleModeState.wire.value != SpotifyShuffleMode.OFF.wireValue
+        ImmersiveArtistButtons(
+            artist.id,
+            artist.name,
+            playing = rememberPlaying(songs, model).value,
+            shuffled = shuffled,
+            onPlay = actions::play.takeIf { songs.isNotEmpty() },
+            onShuffle = { SpotifyWebPlayer.setSpotifyShuffleMode(if (shuffled) SpotifyShuffleMode.OFF else SpotifyShuffleMode.SHUFFLE) },
+            allow = if (artist.id.isNotBlank() && rememberBlocked(artist.id, artist.name)) ({ BlockedArtists.set(context, artist.id, artist.name, false) }) else null,
+        ) { if (artist.id.isNotBlank()) ArtistPreviewCard(artist.id, artist.name, songs, navController) }
+        return
     }
     Text(
         listenersText(artist.monthlyListeners),
@@ -423,10 +519,10 @@ private fun ArtistHeader(
     if (fresh != null) NewAlbumStrip(fresh) { actions.openRelease(fresh) }
 }
 
-/** Whether one of [songs] plays now. */
+/** Whether the music plays from this page's [songs] now. */
 @Composable
 private fun rememberPlaying(songs: List<SongsModel>, model: ArtistViewModel): State<Boolean> = remember(songs, model) {
-    derivedStateOf { model.currentSongPlayingState.value && songs.any { PlaybackTransitionGuard.isCurrent(it, model.currentSongId.value) } }
+    derivedStateOf { model.currentSongPlayingState.value && model.playsFrom(songs) }
 }
 
 /** The way to an album that has just come out. */
@@ -566,7 +662,7 @@ private fun LazyListScope.playlists(
 private fun <T> CardRow(cards: List<T>, key: (T) -> Any, card: @Composable (T) -> Unit) {
     LazyRow(
         modifier = Modifier.acrossPage(),
-        contentPadding = pagePadding(side = 16.dp),
+        contentPadding = pagePadding(side = PageGap),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         itemsIndexed(cards, key = { index, it -> "$index ${key(it)}" }) { _, it -> card(it) }
@@ -578,7 +674,7 @@ private fun LazyListScope.about(artist: ArtistOverviewModel, column: Dp, actions
     item(key = "about") {
         SectionMotion {
             SectionHeading("About", below = 8.dp)
-            AboutCard(artist, column - 32.dp, actions::openAbout)
+            AboutCard(artist, column - PageGap * 2, actions::openAbout)
         }
     }
 }

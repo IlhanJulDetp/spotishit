@@ -2283,6 +2283,7 @@ object SongPlayer {
             // Direct already failed for this request: the order goes on with the other sources and
             // the web player is never started as its fallback.
             pluginFailedProviders.getOrPut(query) { mutableSetOf() }.add(ProviderDefaults.DIRECT_ID)
+            notices.reasons.note(query, ProviderDefaults.DIRECT_ID, SourceError.ofDirect(appContext))
         }
         val skipWeb = skipSpotifyOnceForRequest == query
         val retryAfterFailure = directHandoff || skipWeb
@@ -2326,6 +2327,7 @@ object SongPlayer {
         offload.videoPlayer = null
         if (!retryAfterFailure) {
             pluginFailedProviders.remove(query)
+            notices.reasons.begin(query)
             pluginStreamReopened = null
             serverFailedFor = null
             spotifyFailedFor = null
@@ -3060,7 +3062,7 @@ object SongPlayer {
         val reached = runCatching { owner.currentPosition }.getOrDefault(0L)
         if (reached > 1_500L) setRestorePoint(query, reached)
         pluginStreamQuery = null
-        leaveStream(appContext, query, providerId, playedKey)
+        leaveStream(appContext, query, providerId, playedKey, SourceError.anotherVersion())
         runCatching { owner.stop() }
         playThroughPluginChain(appContext, query, song, token, pin)
     }
@@ -3229,10 +3231,11 @@ object SongPlayer {
 
     /**
      * Leaves out [providerId] for [query] in this playback, because its stream, whose bytes are stored
-     * under [key], did not play. When that was a copy in Google Drive, the copy is left out as well.
+     * under [key], did not play, as [error] says. When that was a copy in Google Drive, the copy is left out as well.
      */
-    private fun leaveStream(appContext: Context, query: String, providerId: String, key: String?) {
+    private fun leaveStream(appContext: Context, query: String, providerId: String, key: String?, error: SourceError) {
         pluginFailedProviders.getOrPut(query) { mutableSetOf() }.add(providerId)
+        notices.reasons.note(query, providerId, error)
         key?.let { com.music.spotui.drive.DriveStreams.gaveUp(appContext, it) }
     }
 
@@ -3251,7 +3254,9 @@ object SongPlayer {
     ) {
         Log.i(TAG, "source chosen for '${song.title}' ($providerId) could not play it; continuing with the automatic order")
         pluginFailedProviders.getOrPut(query) { mutableSetOf() }.add(providerId)
-        notices.chosenSourceFailed(appContext, providerId, SourceError.of(error, providerId))
+        val reason = SourceError.of(error, providerId)
+        notices.reasons.note(query, providerId, reason)
+        notices.chosenSourceFailed(appContext, providerId, reason)
         notices.pinnedFailure = null
         playThroughPluginChain(appContext, query, song, token, PluginRoutes.Pin.None)
     }
@@ -3265,7 +3270,8 @@ object SongPlayer {
      */
     private fun failPluginPlayback(appContext: Context, query: String, token: Long, error: PluginHostError) {
         if (!isCurrentPlaybackRequest(query, token)) return
-        Log.w(TAG, "plugin playback failed for $query: ${error.javaClass.simpleName}")
+        notices.reasons.note(query, error)
+        Log.w(TAG, "plugin playback failed for $query: ${error.javaClass.simpleName} (${notices.reasons.text(query)})")
         val timedOut = error is PluginHostError.Timeout ||
             (error is PluginHostError.AllProvidersFailed && error.attempts.any { it.error is PluginHostError.Timeout })
         if (timedOut) {
@@ -4579,7 +4585,7 @@ object SongPlayer {
                     // During a long wait the play button retries; during a short one it cancels.
                     val long = PlaybackRecoveryPolicy.offersPlay(delayMs)
                     connectionWaitState.value = if (long) ConnectionWait.RETRY_AVAILABLE else ConnectionWait.RETRYING
-                    if (long && !NetworkNotice.isPoorOrOffline(appContext)) notices.showOutage()
+                    if (long && !NetworkNotice.isPoorOrOffline(appContext)) notices.showOutage(query)
                     withTimeoutOrNull(delayMs) {
                         network.first { it.offline || it.connectivityGeneration != snapshot.connectivityGeneration }
                     }
@@ -5276,11 +5282,13 @@ object SongPlayer {
                 failTerminally(appContext, query, allowQueueAdvance = false, networkFailure = true)
                 return
             }
+            val outdated = com.music.spotui.cache.DeferredStreamDataSource.isOutdatedCopy(error)
             val playedKey = activePluginCacheKey
             playedKey?.let { key ->
                 extensionStreams.forgetAddresses(key)
                 setActiveCacheKey(null)
-                if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) {
+                // A copy can only be removed here, once this player no longer holds it.
+                if (outdated || error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) {
                     extensionStreams.removeWrongCopy(appContext, key)
                 }
             }
@@ -5293,8 +5301,9 @@ object SongPlayer {
             // A transfer cut on a working connection, or an address the server no longer accepts
             // (it ended, or it was kept from another network), is opened once more at the same
             // moment; a second cut, or any other failure, moves the song to the next source. For a
-            // refused address the source is told to ask for a new one instead of the one it keeps.
-            val refused = PlaybackRecoveryPolicy.isRefusedAddress(error)
+            // refused address the source is told to ask for a new one instead of the one it keeps, and so
+            // it is for a cached beginning that belongs to another file: it has the song, all of it.
+            val refused = outdated || PlaybackRecoveryPolicy.isRefusedAddress(error)
             if ((networkErr || refused) && pluginStreamReopened != (query to providerId)) {
                 pluginStreamReopened = query to providerId
                 Log.w(TAG, "plugin stream from $providerId was interrupted (${error.errorCodeName}) at $reached ms; opening it again")
@@ -5306,9 +5315,10 @@ object SongPlayer {
             }
             if (networkErr || PlaybackRecoveryPolicy.isServerFailure(error)) serverFailedFor = query
             Log.w(TAG, "plugin stream from $providerId failed (${error.errorCodeName}) at $reached ms; trying the next provider")
-            leaveStream(appContext, query, providerId, playedKey)
+            val reason = SourceError.ofStream(error)
+            leaveStream(appContext, query, providerId, playedKey, reason)
             val chosen = (PluginRoutes.pinFor(appContext, song) as? PluginRoutes.Pin.Host)?.providerId
-            if (chosen == providerId) notices.chosenSourceFailed(appContext, providerId, SourceError.ofStream(error))
+            if (chosen == providerId) notices.chosenSourceFailed(appContext, providerId, reason)
             playThroughPluginChain(appContext, query, song, token, PluginRoutes.pinFor(appContext, song))
         }
 
@@ -5857,9 +5867,10 @@ object SongPlayer {
             Log.w(TAG, "plugin stream from $providerId ended early at $positionMs of $length ms; opening it again")
         } else {
             Log.w(TAG, "plugin stream from $providerId ended early again at $positionMs of $length ms; trying the next provider")
-            leaveStream(appContext, query, providerId, playedKey)
+            val reason = SourceError.ofStream(null)
+            leaveStream(appContext, query, providerId, playedKey, reason)
             val chosen = (PluginRoutes.pinFor(appContext, song) as? PluginRoutes.Pin.Host)?.providerId
-            if (chosen == providerId) notices.chosenSourceFailed(appContext, providerId, SourceError.ofStream(null))
+            if (chosen == providerId) notices.chosenSourceFailed(appContext, providerId, reason)
         }
         if (soundEndedAtMs != null) runCatching { player.stop() }
         scope.launch(Dispatchers.Main) {

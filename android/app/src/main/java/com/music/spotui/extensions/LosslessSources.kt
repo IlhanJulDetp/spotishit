@@ -20,7 +20,8 @@ import com.music.spotui.plugins.SpotishitPlugins
  * Answers which installed, switched-on extensions return lossless audio.
  *
  * An extension counts when its manifest or catalog entry declares `lossless`, or when it is one of
- * the lossless sources Spotishit knows ([ProviderDefaults.KNOWN_LOSSLESS]). Extensions that accept
+ * the lossless sources Spotishit knows ([ProviderDefaults.KNOWN_LOSSLESS]), or when its audio was
+ * verified ([VerifiedQuality]), which the store asks for before it lists one as lossless. Extensions that accept
  * the Lossless quality setting but return compressed audio (for example AAC or Opus) do not count,
  * so choosing Lossless only means something when one of these is installed.
  */
@@ -54,6 +55,14 @@ object LosslessSources {
                     OrpheonRuntime.isEnabled(provider.providerId))
         }.map { it.providerId }
         return (external + builtIn).distinct()
+    }
+
+    /** True when an installed, switched-on source has songs in Dolby Atmos. Read for every song, so it asks no extension. */
+    fun anyAtmos(): Boolean {
+        val host = SpotishitPlugins.host ?: return false
+        return host.catalog.plugins.value.any {
+            it.isValid && host.registry.returnsAtmos(it.pluginId) && host.trustStore.isPluginEnabled(it)
+        }
     }
 
     /** True when at least one lossless source can serve [use]. */

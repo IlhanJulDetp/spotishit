@@ -17,6 +17,7 @@ import static com.music.spotui.play.SearchStyle.WRAP;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
@@ -40,6 +41,7 @@ import android.widget.TextView;
 import com.music.spotui.recognize.Recognition;
 import com.music.spotui.stream.Lang;
 import com.music.spotui.ui.components.Haptics;
+import com.music.spotui.ui.immersive.ImmersiveKt;
 import com.music.spotui.ui.window.PageFrame;
 import java.util.List;
 
@@ -61,6 +63,9 @@ final class SearchHeader {
     private final HorizontalScrollView filterScroll;
     private final LinearLayout filterRow;
     private final ProgressLine progress;
+
+    /** Whether the filters are the parts of one control instead of chips. */
+    private final boolean joined = ImmersiveKt.getImmersive();
 
     /** Names the filters that are built; empty while none are shown. */
     private String builtFilters = "";
@@ -197,7 +202,12 @@ final class SearchHeader {
     private LinearLayout createFilterRow() {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPaddingRelative(style.dp(16), style.dp(2), style.dp(8), style.dp(12));
+        if (joined) {
+            row.setPadding(style.dp(3), style.dp(3), style.dp(3), style.dp(3));
+            row.setBackground(SearchStyle.round(style.field, style.dp(12)));
+        } else {
+            row.setPaddingRelative(style.dp(16), style.dp(2), style.dp(8), style.dp(12));
+        }
         return row;
     }
 
@@ -209,6 +219,10 @@ final class SearchHeader {
         scroll.setHorizontalFadingEdgeEnabled(true);
         scroll.setFadingEdgeLength(style.dp(28));
         scroll.addView(filterRow, new FrameLayout.LayoutParams(WRAP, WRAP));
+        if (joined) {
+            scroll.setPadding(style.dp(16), style.dp(2), style.dp(16), style.dp(12));
+            scroll.setClipToPadding(false);
+        }
         scroll.setVisibility(View.GONE);
         return scroll;
     }
@@ -277,8 +291,9 @@ final class SearchHeader {
         builtFilters = names;
         filterRow.removeAllViews();
         for (SearchFilter filter : filters) {
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, style.dp(32));
-            params.setMarginEnd(style.dp(8));
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(WRAP, style.dp(joined ? 38 : 32));
+            params.setMarginEnd(joined ? 0 : style.dp(8));
             filterRow.addView(createFilter(filter, filter == chosen), params);
         }
     }
@@ -287,14 +302,19 @@ final class SearchHeader {
         TextView chip =
                 style.label(
                         14,
-                        chosen ? style.background : style.text,
+                        chosen && !joined ? style.background : style.text,
                         chosen ? style.bold : style.regular);
         Lang.setText(chip, filter.title);
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(style.dp(14), 0, style.dp(14), 0);
+        int raised = (style.text & 0x00FFFFFF) | 0x2E000000;
         chip.setBackground(
                 SearchStyle.pressable(
-                        SearchStyle.round(chosen ? style.brand : style.field, style.dp(16)), null));
+                        joined
+                                ? SearchStyle.round(chosen ? raised : 0, style.dp(9))
+                                : SearchStyle.round(
+                                        chosen ? style.brand : style.field, style.dp(16)),
+                        joined ? SearchStyle.round(Color.WHITE, style.dp(9)) : null));
         chip.setOnClickListener(v -> page.choose(filter));
         return chip;
     }

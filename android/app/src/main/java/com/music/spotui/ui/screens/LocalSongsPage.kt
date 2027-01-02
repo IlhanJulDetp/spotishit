@@ -60,6 +60,7 @@ import com.music.spotui.queue.QueueTools
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.SongOptionsSheet
+import com.music.spotui.ui.immersive.behindGlass
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
@@ -178,13 +179,13 @@ internal fun LocalSongsPage(
     val leadItems = 2 + coming.size
     PreloadTrackRowArtwork(listState, shownSongs, headerRows = leadItems)
     val currentId = playerViewModel.currentSongId.value
-    val playing = shownSongs.any { it.id == currentId } && playerViewModel.currentSongPlayingState.value
+    val playing = playerViewModel.currentSongPlayingState.value && playerViewModel.playsFrom(shownSongs, list)
     val play: () -> Unit = { playOrToggleCollection(playerViewModel, shownSongs, list, context) }
 
     Box(Modifier.fillMaxSize().background(pageBackground())) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
             contentPadding = pagePadding(bottom = bottomInset, toEdge = true),
         ) {
             playlistFindBarItem(reveal = findReveal, queryState = queryState, paletteState = paletteState, topColor = kind.look.top)

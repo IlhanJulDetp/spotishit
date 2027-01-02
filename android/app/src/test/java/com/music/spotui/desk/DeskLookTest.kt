@@ -13,6 +13,7 @@ package com.music.spotui.desk
 
 import com.music.spotui.ui.theme.FontChoice
 import com.music.spotui.vibes.Amount
+import com.music.spotui.vibes.AppStructure
 import com.music.spotui.vibes.AppearanceSnapshot
 import com.music.spotui.vibes.ButtonStyle
 import com.music.spotui.vibes.ChipStyle
@@ -55,12 +56,12 @@ class DeskLookTest {
         val vibes = VibeSettings(decor = Decor.LIGHTS, where = Where.TABS, button = ButtonStyle.NEON, chips = ChipStyle.TABS, likeEffect = LikeEffect.STARS)
         val pages = PageStyle(
             rows = LibraryRows.CARDS, libraryTitle = LibraryTitle.GLOW, libraryCovers = CoverShape.LEAF,
-            playerCover = CoverShape.CIRCLE, playerBackdrop = PlayerBackdrop.BLUR,
+            playerCover = CoverShape.CIRCLE, playerBackdrop = PlayerBackdrop.BLUR, structure = AppStructure.IMMERSIVE,
         )
         val names = DeskLook.names(look(vibes, FontChoice("figtree"), pages), vibes, "Midnight Iris", "Wide dots")
         val expected = mapOf(
             "design" to "midnight iris", "font" to "figtree", "seek" to "wide dots", "button" to "neon", "chips" to "tabs", "rows" to "cards",
-            "title" to "glow", "covers" to "leaf", "playerCover" to "circle", "backdrop" to "blur", "decor" to "lights", "where" to "tabs", "like" to "stars",
+            "title" to "glow", "covers" to "leaf", "structure" to "immersive", "playerCover" to "circle", "backdrop" to "blur", "decor" to "lights", "where" to "tabs", "like" to "stars",
         )
         assertEquals(expected, names.keys().asSequence().associateWith(names::getString))
     }

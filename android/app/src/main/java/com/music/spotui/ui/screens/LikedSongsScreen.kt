@@ -63,11 +63,13 @@ import com.music.spotui.stream.PlaybackPlaylistTop
 import com.music.spotui.stream.PlaybackPlaylistUi
 import com.music.spotui.stream.ThemeStore
 import com.music.spotui.ui.components.BeatReactiveTrackTitle
+import com.music.spotui.ui.components.LikedSongsCover
 import com.music.spotui.ui.components.Loader
 import com.music.spotui.ui.components.SongOptionsSheet
 import com.music.spotui.ui.components.rememberDownloadedTrackIds
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIdsState
 import com.music.spotui.ui.drive.rememberDriveList
+import com.music.spotui.ui.immersive.behindGlass
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroTextSecondary
@@ -208,7 +210,7 @@ private fun LikedSongsPage(
     val downloaded = remember(liked.all, savedIds) { liked.all.isNotEmpty() && liked.all.all { savedIds?.contains(it.id) == true } }
     // Only the play controls read it, so the page itself does not run again when playback starts or pauses.
     val playing = remember(songs) {
-        derivedStateOf { songs.any { it.id == model.currentSongId.value } && model.currentSongPlayingState.value }
+        derivedStateOf { model.currentSongPlayingState.value && model.playsFrom(songs) }
     }
     val palette = remember { mutableStateOf(LikedLook.palette) }
     // The tool chips under the header and their pinned copy under the bar share one scroll position.
@@ -219,7 +221,7 @@ private fun LikedSongsPage(
     PreloadTrackRowArtwork(listState, list.songs, headerRows = 2)
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
             state = listState,
             contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
         ) {
@@ -305,6 +307,7 @@ private fun LikedHeader(
         tools = tools,
         toolScroll = toolScroll,
         onCountClick = { model.refresh() },
+        cover = { LikedSongsCover(it, heart = 96.dp) },
     ) {
         if (songs.isNotEmpty()) {
             PlaylistControlRow(

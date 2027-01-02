@@ -61,13 +61,15 @@ object DeskSound {
     /**
      * The effect [values], with which the song [track] is heard, what it is remembered for ([of]), and
      * the catalog id of the song when it is remembered for one. The other side knows it [from] then on.
+     * [list] is the address of the list that plays, so that the computer keeps the effect for the same one.
      */
-    private class Shared(val values: FloatArray, val of: String, val id: String, val track: String?, val from: Long = 0L) {
+    private class Shared(val values: FloatArray, val of: String, val id: String, val track: String?, val from: Long = 0L, val list: String? = null) {
         fun same(other: Shared) = of == other.of && id == other.id && alike(values, other.values)
 
         /** Written through the text of each number, so 0.85 does not become 0.850000023841858. */
         fun json(): JSONObject = JSONObject().put("fx", JSONArray().apply { values.forEach { put(it.toString().toDouble()) } })
             .put("of", of).apply { if (id.isNotEmpty()) put("id", id) }
+            .put("track", track?.takeIf(CATALOG_ID::matches).orEmpty()).putOpt("list", list)
     }
 
     /** Begins to tell the computers about changes. Called whenever one connects. */
@@ -126,7 +128,7 @@ object DeskSound {
 
     /**
      * Takes [sound], the effect of the computer [pairId], for what it is remembered for there. One for a
-     * song that does not play now is only kept. It is [chosen] when the listener has just set it there, and
+     * song or a list that does not play now is only kept, and with `forget` nothing is kept for it. It is [chosen] when the listener has just set it there, and
      * not when it only comes along with the music. Main thread.
      */
     fun take(context: Context, pairId: String, sound: JSONObject?, chosen: Boolean = true) {
@@ -134,8 +136,18 @@ object DeskSound {
         val now = PlayingSong.now()
         val isSpoken = SongTag.isSpoken(now.track)
         val id = sound?.optString("id").orEmpty().takeIf { sound?.optString("of") == SONG && CATALOG_ID.matches(it) }.orEmpty()
-        if (id.isNotEmpty() && id != now.track && !(isSpoken && now.track.endsWith(":$id"))) {
-            SpeedsAndEffects.replaceAt(context, FOR_SONG, id, null, isOn(values), values)
+        val isForgotten = sound?.optBoolean("forget") == true
+        if (id.isNotEmpty() && (isForgotten || id != now.track) && !(isSpoken && now.track.endsWith(":$id"))) {
+            if (isForgotten) SpeedsAndEffects.clearSpeed(context, FOR_SONG, id, null)
+            else SpeedsAndEffects.replaceAt(context, FOR_SONG, id, null, isOn(values), values)
+            if (id == now.track) told[pairId] = current(context)
+            return
+        }
+        val list = sound?.optString("list")?.takeIf { sound.optString("of") == LIST }?.let(DeskChoices::nameOf)
+        if (list != null && (isForgotten || isSpoken || list != now.context)) {
+            if (isForgotten) SpeedsAndEffects.clearSpeed(context, FOR_LIST, null, list)
+            else SpeedsAndEffects.replaceAt(context, FOR_LIST, null, list, isOn(values), values)
+            if (list == now.context) told[pairId] = current(context)
             return
         }
         val of = when {
@@ -206,7 +218,7 @@ object DeskSound {
                 else -> if (now.track != null && SpeedsAndEffects.allSongsRest(context)) SONG else ALL
             }
         }
-        return Shared(values(context), of, idOf(now, of), now.track)
+        return Shared(values(context), of, idOf(now, of), now.track, list = DeskChoices.address(now.context))
     }
 
     private fun idOf(now: PlayingSong, of: String): String = now.track?.takeIf { of == SONG && CATALOG_ID.matches(it) }.orEmpty()

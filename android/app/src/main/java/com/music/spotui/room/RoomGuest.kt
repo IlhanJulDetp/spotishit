@@ -37,7 +37,8 @@ enum class GuestAside {
 
 /**
  * Keeps a guest's [RoomPlaybackPort] aligned with [Room]: resolves non-Spotify tracks, prepares
- * upcoming songs, applies learned seek lead times, smoothly corrects 12..750 ms drift with
+ * upcoming songs, applies learned seek lead times, follows a jump of the host by a jump past
+ * 150 ms, smoothly corrects 12..750 ms drift with
  * +/-1.5% pitch-preserved speed nudges (or capped jumps past 250 ms for bit-perfect / USB DAC),
  * plays the host's own file where it is shared, keeps a new song silent until it is in time,
  * and pauses locally when the user pauses, a call arrives, or a track is unavailable.
@@ -87,6 +88,9 @@ class RoomGuest(
     private var fixedJumpKey: String = ""
     private var fixedJumpCount: Int = 0
     private var secondJumpDone: Boolean = false
+
+    /** The host has moved within the song, and the two positions were not compared since. */
+    private var hostMoved = false
     private var lastNearMissSign: Int = 0
     private var startLeadMs: Double = 220.0
     private var seekLeadMs: Double = 90.0
@@ -145,6 +149,7 @@ class RoomGuest(
         letHear()
         soundWaitUntilMs = 0L
         held = false
+        hostMoved = false
         activeTrackId = ""
         activeResolvedId = ""
         heardTrackId = ""
@@ -163,6 +168,7 @@ class RoomGuest(
     fun onPlaybackBroadcast(action: String) {
         if (!active) return
         lastCompareAtMs = Long.MIN_VALUE / 4
+        if (action == PlaybackActions.SEEK) hostMoved = true
         if (action == PlaybackActions.CHANGE_TRACK) {
             lastTrackChangeAtMs = nowMs()
             val newId = room.state.value?.currentTrack?.id
@@ -415,7 +421,11 @@ class RoomGuest(
             abs(off) > RoomRules.SECOND_JUMP_THRESHOLD_MS && !secondJumpDone
         if (missedNearJump) secondJumpDone = true
 
-        if ((postStartJump || missedNearJump || silent || (firstLearned && abs(off) > RoomRules.START_JUMP_THRESHOLD_MS)) &&
+        // A short jump of the host is a jump here too. By the speed alone it would be an echo for half a minute.
+        val hostJump = hostMoved && abs(off) > RoomRules.HOST_JUMP_THRESHOLD_MS
+        hostMoved = false
+
+        if ((postStartJump || missedNearJump || hostJump || silent || (firstLearned && abs(off) > RoomRules.START_JUMP_THRESHOLD_MS)) &&
             (!fixedSpeed || fixedJumpCount < RoomRules.MAX_FIXED_SPEED_JUMPS_PER_ACTION)
         ) {
             performJump(state, off, fixedSpeed, now)

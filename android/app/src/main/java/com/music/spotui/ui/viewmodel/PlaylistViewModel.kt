@@ -108,6 +108,9 @@ class PlaylistViewModel @Inject constructor(
     fun updateQueue(songs: List<SongsModel>) =
         currentSongState.replaceQueueByUser(PlaybackTransitionGuard.withoutBlankRows(songs), SpotifyPlaybackContext.playlist(playlistKey ?: ""))
 
+    /** Whether the music plays from this playlist; see [CurrentSongState.playsFrom]. */
+    fun playsFrom(songs: List<SongsModel>): Boolean = currentSongState.playsFrom(songs, SpotifyPlaybackContext.playlist(playlistKey ?: ""))
+
     /** Keeps the queue when it plays from [songs] already; see [CurrentSongState.continueList]. */
     fun continueList(songs: List<SongsModel>) =
         currentSongState.continueList(PlaybackTransitionGuard.withoutBlankRows(songs), SpotifyPlaybackContext.playlist(playlistKey ?: ""))

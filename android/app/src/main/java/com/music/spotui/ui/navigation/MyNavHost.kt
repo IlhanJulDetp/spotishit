@@ -58,6 +58,7 @@ import com.music.spotui.releases.NewReleasesScreen
 import com.music.spotui.replay.ReplayRoute
 import com.music.spotui.stream.Controls
 import com.music.spotui.stream.LookUi
+import com.music.spotui.ui.immersive.foldsBars
 import com.music.spotui.stream.PlaybackArtists
 import com.music.spotui.tvsync.ui.TvCompanionScreen
 import com.music.spotui.ui.artist.ArtistAboutScreen
@@ -169,7 +170,7 @@ internal fun MyNavHost(
     NavHost(
         navController = navHostController,
         startDestination = startDestination,
-        modifier = Modifier.recordedForPageBehind().then(LookUi.backdrop()),
+        modifier = Modifier.foldsBars().recordedForPageBehind().then(LookUi.backdrop()),
         enterTransition = { EnterTransition.None },
         exitTransition = { ExitTransition.None },
         // The page that the previews of a list, an artist or a podcast were opened from fades in when they close.

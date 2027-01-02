@@ -77,6 +77,9 @@ object RoomRules {
     const val DRIFT_NUDGE_HORIZON_MS = 1_500f
     const val START_JUMP_THRESHOLD_MS = 60L
     const val SECOND_JUMP_THRESHOLD_MS = 150L
+
+    /** A jump of the host that leaves a guest further off than this is followed by a jump. */
+    const val HOST_JUMP_THRESHOLD_MS = 150L
     const val MAX_FIXED_SPEED_JUMPS_PER_ACTION = 2
 
     /** Eight participant avatar background colors shared with the desktop client. */

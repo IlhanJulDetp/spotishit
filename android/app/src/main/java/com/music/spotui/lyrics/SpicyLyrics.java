@@ -133,6 +133,9 @@ public final class SpicyLyrics extends FrameLayout {
     /** The lines beside the cover on the lyrics page of a TV. */
     private final boolean stage;
 
+    /** What lies over the lyrics inside Now Playing; null for the card and the full screen. */
+    private final LyricsRoom room;
+
     private final boolean deferInlineRenderer;
     private boolean attached;
     private Runnable action;
@@ -285,8 +288,16 @@ public final class SpicyLyrics extends FrameLayout {
     public static View build(
             Context context, boolean inline, Runnable action, String title, String artist,
             String album) {
-        SpicyLyrics view = new SpicyLyrics(context, inline);
+        SpicyLyrics view = new SpicyLyrics(context, inline, null);
         view.bind(title, artist, album, action);
+        return view;
+    }
+
+    /** The lines alone, for a page that has the title, the controls and a background itself. */
+    public static View lines(
+            Context context, LyricsRoom room, String title, String artist, String album) {
+        SpicyLyrics view = new SpicyLyrics(context, false, room);
+        view.bind(title, artist, album, () -> {});
         return view;
     }
 
@@ -314,11 +325,12 @@ public final class SpicyLyrics extends FrameLayout {
         if (view instanceof SpicyLyrics) ((SpicyLyrics) view).bind(title, artist, album, action);
     }
 
-    private SpicyLyrics(Context context, boolean inline) {
+    private SpicyLyrics(Context context, boolean inline, LyricsRoom room) {
         super(context);
         this.inline = inline;
-        stage = BuildConfig.IS_TV && !inline;
-        setBackgroundColor(inline ? 0x00000000 : SpicyPalette.seed());
+        this.room = room;
+        stage = room != null || BuildConfig.IS_TV && !inline;
+        setBackgroundColor(inline || room != null ? 0x00000000 : SpicyPalette.seed());
         if (inline) setPadding(dp(16), dp(8), dp(16), dp(24));
         deferInlineRenderer = inline && BackgroundBudget.lowEndDevice(context);
         useNative = true;
@@ -381,7 +393,7 @@ public final class SpicyLyrics extends FrameLayout {
             Context context = getContext();
             beginRenderer(true);
             nativeView = useStudio
-                    ? new StudioLyricsView(context, inline, bridge)
+                    ? new StudioLyricsView(context, inline, bridge, room)
                     : new SpicyNativeLyricsView(context, inline, stage, bridge);
             if (inline) roundCorners(startup);
             addView(nativeView.view(), new LayoutParams(-1, -1));
@@ -958,8 +970,8 @@ public final class SpicyLyrics extends FrameLayout {
     private void loadCover() {
         final String address = SpicyArt.address();
         if (!ready || !SpicyArt.loadable(address)) return;
-        // The native renderer of a TV shows no cover.
-        if (nativeView != null && stage) return;
+        // The classic renderer shows no cover here; the studio takes the colour of sung words from it.
+        if (nativeView != null && stage && !useStudio) return;
         if (address.equals(cover)) {
             if (currentArt != null && address.equals(currentArt.address)) {
                 if (nativeView != null) nativeView.setCover(currentArt);
@@ -1243,6 +1255,8 @@ public final class SpicyLyrics extends FrameLayout {
             if (active) script("window.active(true)");
         }
         boolean live = active && !sheetHidden();
+        // The classic renderer ends above what lies over it; the studio draws up to it by itself.
+        if (room != null && !useStudio) setPadding(0, 0, 0, Math.round(room.covered()));
         if (live) {
             if (deferredLoad && PlayingTrack.displayedReady(title, artist)) load();
             deferredLoad = false;
@@ -1295,7 +1309,7 @@ public final class SpicyLyrics extends FrameLayout {
 
     /** Shows the lyrics full screen or returns to the normal window; see {@link LyricsSystemBars}. */
     private void fullscreen(boolean full) {
-        if (inline) return;
+        if (inline || room != null) return;
         Activity activity = activity();
         if (activity == null) return;
         bars.show(activity.getWindow().getDecorView(), full);
@@ -1367,7 +1381,7 @@ public final class SpicyLyrics extends FrameLayout {
         NetworkNotice.addConnectivityListener(connectionChanged);
         if (inline) {
             inlineOwner = new WeakReference<>(this);
-        } else {
+        } else if (room == null) {
             fullOwner = new WeakReference<>(this);
             refreshInline();
         }

@@ -53,6 +53,11 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.unit.IntOffset
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ImmersiveControls
+import com.music.spotui.ui.immersive.RoundPlace
+import com.music.spotui.ui.immersive.centresList
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.window.backgroundToEdge
 import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
@@ -324,6 +329,16 @@ internal fun PlaylistControlRow(
     drive: DriveList? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
+    if (immersive) {
+        val marks = preview != null || leading != null || showDownload || drive != null || showShare
+        return ImmersiveControls(playing, shuffleMode, onShuffleModeChange, showAlbumShuffle, onPlay, collapse, modifier, if (!marks) null else ({
+            if (preview != null) PreviewCard(cover = preview.cover, tint = preview.tint, onClick = onPreview)
+            if (leading != null) RoundPlace { leading() }
+            if (showDownload) RoundPlace { ListControl(songs, downloaded, downloadDescription, onDownload) }
+            if (drive != null) RoundPlace { ListControl(songs, drive.held, "Download to Drive", drive.onClick, inDrive = true) }
+            if (showShare) RoundPlace { PressableIcon(PlaylistGlyphs.Share, Lang.t("Share"), size = 24.dp, onClick = onShare) }
+        }))
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         // The first mark lines up with the text above it, 16 dp from the edge: the previews
@@ -445,12 +460,12 @@ internal fun PlaylistToolChips(
 ) {
     if (tools.isEmpty()) return
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = if (immersive && centresList()) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(scroll)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = if (immersive) Gutter else 16.dp),
     ) {
         tools.forEach { tool -> ToolChip(tool) }
     }

@@ -1146,11 +1146,14 @@ suspend fun ArtMotion.playEnter(kind: Skip, direction: Int, slide: Boolean = fal
     )
 }
 
-/** Applies [motion] (breathing, floating, shrinking and the song-change animation) to the cover. */
-fun Modifier.artMotion(motion: ArtMotion, art: Art): Modifier = graphicsLayer {
+/**
+ * Applies [motion] (breathing, floating, shrinking and the song-change animation) to the cover. One that
+ * [fills] the page does not shrink, and is a little larger while it moves, so no edge comes into view.
+ */
+fun Modifier.artMotion(motion: ArtMotion, art: Art, fills: Boolean = false): Modifier = graphicsLayer {
     val t = motion.phase.floatValue
     val a = motion.amp.value
-    var scale = motion.shrink.value
+    var scale = if (fills) 1f + 0.05f * a else motion.shrink.value
     when (art) {
         Art.BREATHE -> scale *= 1f + 0.025f * a * sin(t * 2f * PI.toFloat() / 3.2f)
         Art.FLOAT -> {

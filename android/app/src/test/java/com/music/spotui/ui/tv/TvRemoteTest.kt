@@ -424,7 +424,7 @@ class TvRemoteTest {
     @Composable
     private fun Songs(songs: List<SongsModel>) = TvCollectionDetailScaffold(
         title = "List", ownerName = "", ownerAvatar = "", subtitle = "", coverUri = "", isLikedTile = false, isCircularArt = false,
-        loading = false, songs = songs, onPlayAll = {}, onShuffleAll = null, onPlayIndex = {},
+        loading = false, songs = songs, playsFrom = { false }, onPlayAll = {}, onShuffleAll = null, onPlayIndex = {},
         chrome = TvDetailChrome(
             player, AccountModel(), "", "", "", isPlaying = false, phoneOnline = false, onOpenNowPlaying = {}, onSelectHome = {}, onSelectSearch = {},
             onSelectLibrary = {}, onOpenSettings = {}, onOpenArtist = { _, _ -> }, onOpenAlbum = { _, _, _ -> }, onOpenShow = { _, _ -> }, onOpenPlaylist = { _, _ -> },
@@ -602,7 +602,8 @@ class TvRemoteTest {
 
     @Test
     fun aSongThatCannotPlayIsNamed() {
-        assertEquals("Couldn't play this track", tvNotice(ExtensionEvent.PlaybackUnavailable))
+        assertEquals("Couldn't play this track", tvNotice(ExtensionEvent.PlaybackUnavailable()))
+        assertEquals("X: Timed out", tvNotice(ExtensionEvent.PlaybackUnavailable("X: Timed out")))
         assertEquals("Couldn't play this track", tvNotice(ExtensionEvent.NoSourceOnDevice))
         assertEquals("Qobuz needs you to sign in", tvNotice(ExtensionEvent.PlaybackSignInPrompt("q", "Qobuz")))
     }

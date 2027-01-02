@@ -12,6 +12,7 @@
 package com.music.spotui.stream;
 
 import android.content.Context;
+import com.music.spotui.connect.RemoteFollow;
 import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.di.CurrentSongState;
 import com.music.spotui.di.PlaybackTransitionGuard;
@@ -19,6 +20,7 @@ import com.music.spotui.di.SongPlayer;
 import com.music.spotui.di.SpotifyPlaybackContext;
 import com.music.spotui.play.ListEnd;
 import com.music.spotui.play.LocalShuffle;
+import com.music.spotui.update.AppNotice;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -464,6 +466,10 @@ public final class PlaybackQueue {
             PlaybackQueueUi.added(enqueueAll(state, songs));
             return;
         }
+        // Another device that plays takes songs at the end of its own queue only.
+        if (RemoteFollow.forwardQueue(songs) != null) {
+            return;
+        }
         synchronized (SESSIONS) {
             Session session = session(state);
             Set<Integer> ids = new HashSet<>();
@@ -520,6 +526,16 @@ public final class PlaybackQueue {
                 }
                 return true;
             }
+            Integer sent = RemoteFollow.forwardQueue(Collections.singletonList(song));
+            if (sent != null) {
+                // The music plays on another device, so the song belongs in the queue there.
+                if (sent > 0) {
+                    PlaybackQueueUi.added();
+                } else {
+                    AppNotice.warning(Lang.t("There were no songs to add"));
+                }
+                return sent > 0;
+            }
             CurrentSongState state = orBound(owner);
             if (state == null) {
                 return false;
@@ -559,6 +575,10 @@ public final class PlaybackQueue {
                     }
                 }
                 return added;
+            }
+            Integer sent = RemoteFollow.forwardQueue(songs);
+            if (sent != null) {
+                return sent;
             }
             CurrentSongState state = orBound(owner);
             if (state == null) {

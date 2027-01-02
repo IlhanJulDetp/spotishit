@@ -40,6 +40,16 @@
 
     <!-- A search by voice reaches the media session, which answers it; no activity takes it. -->
     <application tools:ignore="MissingIntentFilterForMediaSearch">
+        <!-- The play key of a headset continues the last song when the app is closed. Since Android 12
+             the system starts only a receiver for it, before that the service itself. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!--
           Spotishit for Wear OS: commands, requests and audio channels from the watch app. Only
           apps with this package name and signing key on a paired watch can reach it.

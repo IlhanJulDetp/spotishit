@@ -17,6 +17,8 @@ import com.metrolist.spotify.Spotify
 import com.metrolist.spotify.SpotifyHooks
 import com.metrolist.spotify.models.SpotifyInternalToken
 import com.music.spotui.drive.online
+import com.music.spotui.stream.Lang
+import java.util.concurrent.ConcurrentSkipListSet
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -26,12 +28,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** Liked Songs in pages, when Spotify lists a row without a song in it. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,7 +47,11 @@ class LikedSongsPagesTest {
 
     /** The songs of the library, the newest first; null is a row without a song. */
     private var library = emptyList<Int?>()
-    private val offsets = ArrayList<Int>()
+    /** The pages asked for; several are requested at once, so they are compared in order. */
+    private val offsets = ConcurrentSkipListSet<Int>()
+
+    /** Where the connection ends: pages that start here or later are not answered. */
+    private var reach = Int.MAX_VALUE
 
     @Before
     fun setUp() {
@@ -65,6 +73,7 @@ class LikedSongsPagesTest {
                 val offset = variables.getValue("offset").jsonPrimitive.int
                 val limit = variables.getValue("limit").jsonPrimitive.int
                 if (limit > 1) offsets += offset
+                if (offset >= reach) throw java.io.IOException("not answered")
                 return answer(library.drop(offset).take(limit))
             }
         }
@@ -99,7 +108,7 @@ class LikedSongsPagesTest {
     fun everySongIsListedOnceAroundARowWithoutASong() {
         library = (1..120).map { if (it == 10) null else it }
         assertEquals((1..120).filter { it != 10 }.map { "Song $it" }, titles())
-        assertEquals(listOf(0, 50, 100), offsets)
+        assertEquals(listOf(0, 50, 100), offsets.toList())
     }
 
     @Test
@@ -116,7 +125,7 @@ class LikedSongsPagesTest {
         library = listOf(121) + (1..120)
         HomeCache.invalidateLikedSongs(context, HomeCache.accountCacheKey(context))
         assertEquals(listOf(121) + (1..120), titles().map { it.substringAfter(' ').toInt() })
-        assertEquals(listOf(0), offsets)
+        assertEquals(listOf(0), offsets.toList())
     }
 
     @Test
@@ -128,6 +137,40 @@ class LikedSongsPagesTest {
         val key = HomeCache.accountCacheKey(context)
         catalog.saveLikedSongsMeta(key, 1L, catalog.likedSongsSignature(key))
         assertEquals(119, titles().size)
-        assertEquals("only the first row is asked for", emptyList<Int>(), offsets)
+        assertEquals("only the first row is asked for", emptyList<Int>(), offsets.toList())
+    }
+
+    @Test
+    fun aListThatWasNotReadToItsEndGrowsWithEveryVisit() {
+        library = (1..600).toList()
+        reach = 50
+        assertEquals(50, titles().size)
+        reach = 300
+        assertEquals("the rows after the stored ones are shown too", 300, titles().size)
+        HomeCache.clear(context)
+        reach = 0
+        assertEquals("they are stored", 300, titles().size)
+        reach = Int.MAX_VALUE
+        assertEquals((1..600).map { "Song $it" }, titles())
+    }
+
+    @Test
+    fun anotherLanguageStartsWithTheListOfTheOneBefore() {
+        library = (1..120).toList()
+        assertEquals(120, titles().size)
+        try {
+            // The string tables are not among the files of a test, so only the choice is changed.
+            ReflectionHelpers.setStaticField(Lang::class.java, "tag", "ru")
+            assertTrue(HomeCache.accountCacheKey(context).endsWith("-ru"))
+            HomeCache.clear(context)
+            reach = 50
+            assertEquals("the first page does not take the place of the list", 120, titles().size)
+            reach = Int.MAX_VALUE
+            offsets.clear()
+            titles()
+            assertEquals("it is read in full in the new language", listOf(0, 50, 100), offsets.toList())
+        } finally {
+            ReflectionHelpers.setStaticField(Lang::class.java, "tag", Lang.defaultTag())
+        }
     }
 }

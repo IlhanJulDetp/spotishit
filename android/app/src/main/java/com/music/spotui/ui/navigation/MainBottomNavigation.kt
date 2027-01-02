@@ -83,6 +83,9 @@ import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.PlayerMotion
 import com.music.spotui.ui.AppWindow
 import com.music.spotui.ui.components.MiniPlayer
+import com.music.spotui.ui.immersive.ImmersiveBars
+import com.music.spotui.ui.immersive.ImmersiveTabs
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.nowplaying.NowPlayingPane
 import com.music.spotui.ui.onboarding.FitOrScroll
 import com.music.spotui.ui.screens.PlayerPull
@@ -171,7 +174,7 @@ fun MainBottomNavigation(
         exit = if (onPlayer) ExitTransition.None else PlayerMotion.exit(null, { it: Int -> it }, 1, null),
     ) {
         val stripBackground = ZiroBackground
-        val stripBrush = androidx.compose.runtime.remember(stripBackground, com.music.spotui.stream.Restyle.count()) {
+        val stripBrush = androidx.compose.runtime.remember(stripBackground, com.music.spotui.stream.Restyle.count(), immersive) {
             LookUi.strip(
                 Brush.verticalGradient(
                     colors = LookGlass.stripAlphas(1f).map { stripBackground.copy(alpha = it) },
@@ -199,8 +202,12 @@ fun MainBottomNavigation(
                 BarsBeside(
                     layout,
                     songBar = songBar.takeIf { song.shown },
-                    tabBar = { modifier -> TabBar(navController, tabs, currentTab, modifier) },
+                    tabBar = { modifier ->
+                        if (immersive) ImmersiveTabs(navController, tabs, currentTab, modifier) else TabBar(navController, tabs, currentTab, modifier)
+                    },
                 )
+            } else if (immersive && showTabs) {
+                ImmersiveBars(navController, tabs, currentTab, song)
             } else {
                 Column(
                     verticalArrangement = Arrangement.Top,

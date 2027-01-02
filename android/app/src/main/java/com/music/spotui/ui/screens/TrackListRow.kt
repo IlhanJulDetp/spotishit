@@ -21,8 +21,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -63,8 +66,16 @@ import com.music.spotui.ui.components.SongSwipeRow
 import com.music.spotui.ui.components.TrackDownloadMark
 import com.music.spotui.ui.components.offlineUnavailableContent
 import com.music.spotui.ui.components.rowIcon
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.immersive
+import com.music.spotui.ui.immersive.lineBelow
+import com.music.spotui.ui.theme.ZiroAccent
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
+import com.music.spotui.vibes.PageStyles
+
+/** The place of a song's number in a row without a cover. */
+private val NumberWidth = 32.dp
 
 /** Size of the cover in [TrackListRow]; [PreloadTrackRowArtwork] reads covers at this size. */
 internal val TrackRowCoverSize = 52.dp
@@ -122,7 +133,10 @@ internal fun TrackListRow(
     addedHere: Boolean = false,
     hidden: Boolean = false,
     onShow: () -> Unit = {},
+    number: Int = index + 1,
+    credit: String = "",
 ) {
+    val own = immersive
     val fade = rememberHiddenFade(hidden)
     if (prefetch) {
         DisposableEffect(song) {
@@ -144,8 +158,9 @@ internal fun TrackListRow(
                     onLongClick = if (selected != null) onSelect else onMenu,
                     onClick = if (selected != null) onSelect else onPlay,
                 )
+                .then(if (own) Modifier.lineBelow(start = if (showCover) Gutter + TrackRowCoverSize + 13.dp else Gutter + NumberWidth, PageStyles.current.rowLines) else Modifier)
                 // Rows start 16 dp from the edge, in line with the page header above them.
-                .padding(start = 16.dp, end = 20.dp, top = 7.dp, bottom = 7.dp),
+                .padding(start = if (own) Gutter else 16.dp, end = if (own) 8.dp else 20.dp, top = 7.dp, bottom = 7.dp),
         ) {
             if (selected != null) {
                 // The box and the gap after it are 28 dp wide when fully shown; the slot grows from
@@ -171,13 +186,22 @@ internal fun TrackListRow(
                 compact = true,
                 modifier = Modifier
                     .size(TrackRowCoverSize)
-                    .clip(LookUi.round(5f))
+                    .clip(LookUi.round(if (own) 7f else 5f))
                     .then(fade.content)
                     .offlineUnavailableContent(offlineUnavailable && !hidden),
+            ) else if (own) Text(
+                text = "$number",
+                modifier = Modifier.width(NumberWidth).then(fade.content).offlineUnavailableContent(offlineUnavailable && !hidden),
+                color = if (isCurrent) ZiroAccent else ZiroTextSecondary,
+                fontSize = 15.sp,
+                maxLines = 1,
+                softWrap = false,
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    // A numbered row is as high as one with a cover, also when it names no artist.
+                    .then(if (own && !showCover) Modifier.heightIn(min = 40.dp).wrapContentHeight() else Modifier)
                     .padding(start = if (showCover) 13.dp else 0.dp, end = 8.dp)
                     .then(fade.content)
                     .offlineUnavailableContent(offlineUnavailable && !hidden),
@@ -189,8 +213,8 @@ internal fun TrackListRow(
                     isCurrent = isCurrent,
                     isPlaying = playing,
                     color = ZiroTextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = if (own) 16.sp else 15.sp,
+                    fontWeight = if (own) FontWeight.Normal else FontWeight.Medium,
                     modifier = Modifier,
                     playingColor = Color.Unspecified,
                     maxLines = 0,
@@ -201,7 +225,7 @@ internal fun TrackListRow(
                         EngineMark(song.url, Modifier.padding(end = 5.dp))
                         ArtistLine(song.singer)
                     }
-                } else if (song.singer.isNotBlank()) {
+                } else if (song.singer.isNotBlank() && !(own && song.singer == credit)) {
                     ArtistLine(song.singer, Modifier.padding(top = 2.dp))
                 }
                 // Shared playlists name the person who added each song.

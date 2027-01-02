@@ -59,7 +59,8 @@ public final class SeekStyle {
         WAVEFORM,
         preset("Prism", LINE, 7, 30, 32, RING, 13, 2, 5, 1),
         preset("Minimal", LINE, 2, 30, 30, NONE, 8, 1, 0, 0),
-        preset("Peaks", WAVE, 15, 26, 30, DIAMOND, 13, 5, 0, 0)
+        preset("Peaks", WAVE, 15, 26, 30, DIAMOND, 13, 5, 0, 0),
+        preset("Bold", LINE, 8, 30, 32, NONE, 8, 1, 0, 0)
     };
     private static Style active = DEFAULT;
     private static MutableFloatState revision;

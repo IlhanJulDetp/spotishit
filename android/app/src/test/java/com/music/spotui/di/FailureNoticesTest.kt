@@ -17,12 +17,21 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.os.Process
+import androidx.media3.common.PlaybackException
+import com.music.spotui.data.api.SpotifyTokenProvider
+import com.music.spotui.downloads.DownloadSources
 import com.music.spotui.extensions.ExtensionEvent
 import com.music.spotui.extensions.ExtensionEvents
+import com.music.spotui.plugin.api.PluginContract.ErrorCode
+import com.music.spotui.plugin.api.v1.PluginError
+import com.music.spotui.plugin.host.PluginHostError
+import com.music.spotui.plugin.host.ProviderAttemptError
 import com.music.spotui.stream.PluginRoutes
+import com.music.spotui.stream.SourceError
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -34,6 +43,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** Checks what the listener learns of a song that could not be played while the app is not on screen. */
 @RunWith(RobolectricTestRunner::class)
@@ -69,6 +79,10 @@ class FailureNoticesTest {
 
         notices.showCouldNotPlay(app, "spotify:track:2", "")
         assertEquals("Couldn't play this track" to "Spotishit", shown())
+
+        notices.reasons.note("spotify:track:3", "", SourceError.ofStream(null))
+        notices.showCouldNotPlay(app, "spotify:track:3", "Third song")
+        assertEquals("Couldn't play this track" to "Third song — The stream ended early", shown())
     }
 
     @Test
@@ -93,12 +107,68 @@ class FailureNoticesTest {
         assertEquals(ExtensionEvent.NoSource, eventOf { notices.showCouldNotPlay(app, TRACK, "Song") })
         assertEquals(
             "no extension helps against a missing connection",
-            ExtensionEvent.PlaybackUnavailable,
+            ExtensionEvent.PlaybackUnavailable("No internet access"),
             eventOf { notices.showCouldNotPlay(app, TRACK, "Song", offline = true) },
         )
 
         app.getSharedPreferences("spotify_session", 0).edit().putString("sp_dc", "session").commit()
-        assertEquals(ExtensionEvent.PlaybackUnavailable, eventOf { notices.showCouldNotPlay(app, TRACK, "Song") })
+        assertEquals(ExtensionEvent.PlaybackUnavailable(), eventOf { notices.showCouldNotPlay(app, TRACK, "Song") })
+    }
+
+    /** What the sources say then is only a consequence, and no other song plays either. */
+    @Test
+    fun anEndedSpotifyLoginIsTheReasonThatCounts() = runBlocking {
+        app.getSharedPreferences("spotify_session", 0).edit().putString("sp_dc", "session").commit()
+        val refused = ReflectionHelpers.getField<MutableStateFlow<Boolean>>(SpotifyTokenProvider, "refused")
+        refused.value = true
+        try {
+            notices.reasons.note(TRACK, "", SourceError.ofStream(null))
+            notices.showCouldNotPlay(app, TRACK, "Song")
+            assertEquals("Couldn't play this track" to "Song — Spotify signed you out", shown())
+
+            val process = ActivityManager.RunningAppProcessInfo("app", Process.myPid(), null)
+            process.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            shadowOf(app.getSystemService(ActivityManager::class.java)).setProcesses(listOf(process))
+            assertEquals(ExtensionEvent.SignedOut, eventOf { notices.showCouldNotPlay(app, TRACK, "Song") })
+            assertEquals(
+                ExtensionEvent.PlaybackUnavailable("No internet access"),
+                eventOf { notices.showCouldNotPlay(app, TRACK, "Song", offline = true) },
+            )
+        } finally {
+            refused.value = false
+        }
+    }
+
+    private fun reported(code: Int, text: String) = PluginHostError.PluginReported("source", PluginError(code, text))
+
+    /** "Couldn't play this track" alone does not help anyone; the source that came closest gives the reason. */
+    @Test
+    fun theMessageNamesTheReason() = runBlocking {
+        val process = ActivityManager.RunningAppProcessInfo("app", Process.myPid(), null)
+        process.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setProcesses(listOf(process))
+        app.getSharedPreferences("spotify_session", 0).edit().putString("sp_dc", "session").commit()
+        fun said() = runBlocking { eventOf { notices.showCouldNotPlay(app, TRACK, "Song") } as ExtensionEvent.PlaybackUnavailable }.reason
+        val missing = reported(ErrorCode.ERROR_NOT_FOUND, "no such song")
+
+        notices.reasons.begin(TRACK)
+        notices.reasons.note(TRACK, PluginHostError.AllProvidersFailed("stream", listOf(ProviderAttemptError("direct", missing))))
+        assertEquals("No source has this track", said())
+
+        val slow = PluginHostError.Timeout("radio", "resolveStream", 1L)
+        notices.reasons.note(
+            TRACK,
+            PluginHostError.AllProvidersFailed("stream", listOf(ProviderAttemptError("other", missing), ProviderAttemptError("slow", slow))),
+        )
+        assertEquals("${DownloadSources.nameOf("slow")}: Timed out", said())
+
+        val damaged = PlaybackException("Source error", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+        notices.reasons.note(TRACK, "other", SourceError.ofStream(damaged))
+        notices.reasons.note(TRACK, PluginHostError.AllProvidersFailed("stream", listOf(ProviderAttemptError("other", missing))))
+        assertEquals("the stream that did not play tells most", "${DownloadSources.nameOf("other")}: The file is damaged", said())
+
+        notices.reasons.begin(TRACK)
+        assertEquals("a new start begins anew", "", said())
     }
 
     private suspend fun eventOf(work: () -> Unit): ExtensionEvent = coroutineScope {

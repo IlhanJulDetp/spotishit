@@ -32,11 +32,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -44,7 +44,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,9 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,6 +87,7 @@ import com.music.spotui.podcast.EpisodePages
 import com.music.spotui.podcast.PodcastExtras
 import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.podcast.watch.EpisodeWatching
+import com.music.spotui.quality.PlayingQuality
 import com.music.spotui.stream.NowArtwork
 import com.music.spotui.stream.NowLayout
 import com.music.spotui.stream.PlaybackOfflineSignal
@@ -118,9 +123,12 @@ import com.music.spotui.ui.window.windowLayout
 import com.music.spotui.update.LocalNoticePill
 import com.music.spotui.update.NoticePill
 import com.music.spotui.vibes.CustomizeMode
+import com.music.spotui.vibes.ModeButtons
 import com.music.spotui.vibes.PageStyles
 import com.music.spotui.vibes.Part
+import com.music.spotui.vibes.Vibes
 import com.music.spotui.vibes.customizePart
+import com.music.spotui.vibes.partColour
 import com.music.spotui.vibes.rememberStageFling
 import com.music.spotui.vibes.roomUnderDecor
 import com.music.spotui.video.MusicVideoMode
@@ -139,7 +147,7 @@ internal data class PlayerRoom(
      * and the artwork keeps less padding. Taller screens keep the original layout.
      */
     val compact: Boolean,
-    /** A window too low for the cover above the controls has them side by side. */
+    /** The cover stands beside the controls, as in a window too low to have it above them. */
     val sideBySide: Boolean,
 ) {
     /** The largest cover, with the space around it. */
@@ -147,10 +155,15 @@ internal data class PlayerRoom(
     val coverPadding: Dp get() = if (compact) 4.dp else 20.dp
 }
 
+/**
+ * The room on a page. A wide window has the two sides too, if Now Playing has the [whole] window and the layout
+ * opens the lyrics and the queue in the place of the cover. A video keeps the width of the window.
+ */
 @Composable
-private fun playerRoom(): PlayerRoom {
+private fun playerRoom(whole: Boolean, video: Boolean): PlayerRoom {
     val window = windowLayout()
-    return PlayerRoom(window.wide, LocalConfiguration.current.screenHeightDp < COMPACT_PLAYER_HEIGHT_DP, window.lowLandscape)
+    val sides = window.wide && window.widthDp > window.heightDp && whole && !video && PageStyles.current.panels
+    return PlayerRoom(window.wide, LocalConfiguration.current.screenHeightDp < COMPACT_PLAYER_HEIGHT_DP, window.lowLandscape || sides)
 }
 
 /** The lines the listener can switch on and off in the menu of Now Playing or in Settings > Appearance > Now Playing layout. */
@@ -167,7 +180,6 @@ private class PlayerLines {
 internal fun PlayerScreen(navController: NavController, canvas: CanvasPreload, inPane: Boolean = false) {
     val player: PlayerViewModel = hiltViewModel()
     val context = LocalContext.current
-    val room = playerRoom()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     val song = rememberPlayerSong(player)
@@ -206,6 +218,8 @@ internal fun PlayerScreen(navController: NavController, canvas: CanvasPreload, i
     // The picture shows while the video's sound starts, plays and blends back to the song.
     val videoOn = showsVideoFor(video, song.trackId, playback.request, song.episodeId)
     val watched = video?.takeIf { videoOn && it.episode != null }
+    val column = inPane && !NowPlayingPane.fillsWindow
+    val room = playerRoom(whole = !column, video = videoOn)
     val look = remember { LastLook() }
     val afterCanvas = remember(song.id) { look.canvas }
     val covers = rememberPlayerCovers(player, song, isLiked, afterCanvas)
@@ -222,11 +236,37 @@ internal fun PlayerScreen(navController: NavController, canvas: CanvasPreload, i
     val transcript = song.episode?.transcript?.takeIf { it.spoken.isNotEmpty() }
     val captions = transcript.takeIf { readAlong && watched == null }
     val songPlays = player.currentSongPlayingState.value
+    val style = PageStyles.current
+    val stageShows = remember { mutableStateOf(false) }
+    val panels = rememberPlayerPanels(
+        beside = room.sideBySide,
+        bottomRoom = WindowInsets.tappableElement.getBottom(LocalDensity.current),
+        lively = songPlays && resumed && !showMenu && !lyricsOpen.value,
+        canvas = { stageShows.value },
+    )
+    // Lyrics that are asked for from elsewhere open where this layout has them.
+    LaunchedEffect(lyricsOpen.value, style.panels) {
+        if (lyricsOpen.value && style.panels) {
+            lyricsOpen.value = false
+            if (panels.open != PlayerPanel.LYRICS) panels.toggle(PlayerPanel.LYRICS)
+        }
+    }
+    LaunchedEffect(song.spoken) { if (song.spoken && panels.open == PlayerPanel.LYRICS) panels.close() }
+    DisposableEffect(panels, resumed && style.panels) {
+        val open = { if (panels.open != PlayerPanel.QUEUE) panels.toggle(PlayerPanel.QUEUE) }
+        if (resumed && style.panels) QueueSheetState.inPlayer = open
+        onDispose { if (QueueSheetState.inPlayer === open) QueueSheetState.inPlayer = null }
+    }
+    val openLyrics = { if (style.panels) panels.toggle(PlayerPanel.LYRICS) else lyricsOpen.value = true }
+    val canvasCovered = remember(panels) { derivedStateOf { lyricsOpen.value || panels.isOpen } }
     val onCards = remember(song.id, song.cover, songPlays) { EpisodeOnCards(song.id, song.cover, songPlays, { coverColour.value }, Color.White.copy(alpha = 0.1f)) }
     val stage = rememberCanvasStage(
-        canvas, song.id, videoOn, captioned = captions != null, lyricsOpen, resumed, lowEndDevice, look, afterCanvas,
+        canvas, song.id, videoOn, captioned = captions != null, canvasCovered, resumed, lowEndDevice, look, afterCanvas,
     )
+    SideEffect { stageShows.value = stage.showing }
     val ground = rememberPlayerGround(coverColour)
+    // An episode that is watched has its video at the top.
+    val filling = remember { CoverRoom() }.takeIf { watched == null && coverFills(style, Vibes.current, room, LocalConfiguration.current, column) }
     val leave = { if (inPane) NowPlayingPane.close() else navController.navigateUp() }
     val pull = rememberPlayerPull(
         enabled = !CustomizeMode.open,
@@ -234,23 +274,23 @@ internal fun PlayerScreen(navController: NavController, canvas: CanvasPreload, i
         below = remember(inPane, navController) { if (inPane) PageBelow.Present else PageBehind.of(navController) },
         close = leave,
     )
-    Box(Modifier.fillMaxSize().pulledBy(pull).customizePart(Part.BACKDROP).then(ground.still)) {
+    Box(Modifier.fillMaxSize().pulledBy(pull).then(panels.page()).then(panels.touched()).then(panels.tappedAway()).customizePart(Part.BACKDROP).then(ground.still)) {
         val canvasPlace = when {
-            room.wide -> CanvasPlace.MIDDLE
             room.sideBySide -> CanvasPlace.BESIDE_CONTROLS
+            room.wide -> CanvasPlace.MIDDLE
             else -> CanvasPlace.WHOLE_PAGE
         }
-        PlayerLayers(stage, ground, song.cover, canvasPlace, inPane, lowEndDevice, alone = resumed && !videoOn)
+        PlayerLayers(stage, ground, song.cover, canvasPlace, inPane, lowEndDevice, alone = resumed && !videoOn, panels)
         // An episode that is watched has a dark page, so that nothing competes with its picture.
         if (watched != null) Box(Modifier.fillMaxSize().background(WatchedPage))
         // The bottom row (device, share, queue) stays above the navigation buttons when the phone
         // uses three-button navigation. With gesture navigation the tappable inset is zero, so the
         // layout keeps reaching the bottom edge under the gesture handle.
-        Box(Modifier.fillMaxSize().besideSystemBars()) {
+        Box(Modifier.fillMaxSize().besideSystemBars(top = filling == null)) {
             PlayerList(
-                room, pull, lyricsOpen, watched = watched != null,
-                topBar = { compact ->
-                    PlayerTopBar(
+                room, pull, panels, lyricsOpen, watched = watched != null, filling,
+                topBar = { compact -> Box(Modifier.customizePart(Part.PLAYER_LAYOUT).then(panels.topLine())) {
+                    if (style.handle) PlayerHandle({ if (inPane) leave() else pull.leave() }, resizable = inPane, topRoom = roomUnderDecor()) else PlayerTopBar(
                         navController,
                         onClose = { if (inPane) leave() else pull.leave() },
                         onUncover = { if (inPane) NowPlayingPane.uncover() else leave() },
@@ -264,68 +304,91 @@ internal fun PlayerScreen(navController: NavController, canvas: CanvasPreload, i
                         podcast = song.episodeId != null,
                         audiobook = song.book,
                     )
-                },
+                } },
                 artwork = { place ->
-                    val seen = !lyricsOpen.value && lifecycle.isAtLeast(Lifecycle.State.STARTED) && !CustomizeMode.open
-                    if (watched != null) Box(place, contentAlignment = Alignment.Center) {
+                    val seen = !canvasCovered.value && lifecycle.isAtLeast(Lifecycle.State.STARTED) && !CustomizeMode.open
+                    if (watched != null) Box(place.then(panels.cover()), contentAlignment = Alignment.Center) {
                         EpisodeVideoStage(watched, song.cover, transcript, songPlays, if (room.wide) Modifier.widthIn(max = WideCoverSize * 1.5f) else Modifier)
                     } else PlayerArtwork(
                         player, song, covers, coverColour, room, stage.cover, stage.coverAlpha,
-                        picture = video.takeIf { videoOn && seen }, captions, place,
+                        picture = video.takeIf { videoOn && seen }, captions, place.then(panels.cover()), filling,
                     )
                 },
                 controls = {
-                    song.episode?.let { episode ->
-                        EpisodePills(
-                            episode, onCards, navController,
-                            readAlong = readAlong.takeIf { transcript != null && watched == null },
-                            onReadAlong = {
-                                readAlong = it
-                                PodcastExtras.setShowCaptions(context, it)
-                            },
-                            watched = (watched != null).takeIf { watched != null || EpisodeWatching.offers(episode.episodeId) },
-                            onWatch = { if (it) EpisodeWatching.watch(context, playback.request) else EpisodeWatching.hear(context, playback.request) },
-                        )
-                    }
-                    DjPlayerViews()
-                    if (!song.spoken) {
-                        // The lyrics strip follows the song's timeline, which a video with another timeline does not share.
-                        val songTimeline = !videoOn || video?.sameTimeline != false
-                        NowLyricStrip(
-                            trackId = song.trackId,
-                            title = song.title,
-                            artist = song.singer,
-                            album = song.album,
-                            durationMs = song.durationMs,
-                            playing = player.currentSongPlayingState.value,
-                            enabled = lines.lyrics && songTimeline,
-                            active = !lyricsOpen.value,
-                            position = { activePositionMs() },
-                            colour = coverColour,
-                            onOpen = { lyricsOpen.value = true },
-                        )
+                    val moving = style.panels || style.canvasAlone
+                    Together(panels.aboveTitle().takeIf { moving }) {
+                        song.episode?.let { episode ->
+                            EpisodePills(
+                                episode, onCards, navController,
+                                readAlong = readAlong.takeIf { transcript != null && watched == null },
+                                onReadAlong = {
+                                    readAlong = it
+                                    PodcastExtras.setShowCaptions(context, it)
+                                },
+                                watched = (watched != null).takeIf { watched != null || EpisodeWatching.offers(episode.episodeId) },
+                                onWatch = { if (it) EpisodeWatching.watch(context, playback.request) else EpisodeWatching.hear(context, playback.request) },
+                            )
+                        }
+                        DjPlayerViews()
+                        if (!song.spoken) {
+                            // The lyrics strip follows the song's timeline, which a video with another timeline does not share.
+                            val songTimeline = !videoOn || video?.sameTimeline != false
+                            NowLyricStrip(
+                                trackId = song.trackId,
+                                title = song.title,
+                                artist = song.singer,
+                                album = song.album,
+                                durationMs = song.durationMs,
+                                playing = player.currentSongPlayingState.value,
+                                enabled = lines.lyrics && songTimeline,
+                                active = !canvasCovered.value,
+                                position = { activePositionMs() },
+                                colour = coverColour,
+                                onOpen = openLyrics,
+                            )
+                        }
                     }
                     ControlsBlock(room, close = watched != null) {
-                        SongTitle(player, navController, song, isLiked, progress, lines.source && watched == null, coverColour, smallCover = stage.look || watched != null)
-                        SongSeekBar(song, playback, progress, below = watched != null, onShown = { seekRowShown.value = it })
-                        if (!room.compact) Spacer(Modifier.padding(5.dp))
-                        SongButtons(player, song, isLiked, playback, progress, coverColour, room.compact || watched != null)
+                        Box(panels.title()) {
+                            SongTitle(
+                                player, navController, song, isLiked, progress, lines.source && watched == null, coverColour,
+                                smallCover = stage.look || watched != null || (panels.isOpen && !room.sideBySide),
+                                thumb = { if (stage.look || watched != null) 1f else panels.smallCover() },
+                                buttons = { 1f - panels.alone },
+                                onMenu = { showMenu = true }.takeIf { style.handle },
+                            )
+                        }
+                        Together(panels.controls().takeIf { moving }) {
+                            SongSeekBar(song, playback, progress, below = watched != null, sourceShown = lines.source, onShown = { seekRowShown.value = it })
+                            if (!room.compact) Spacer(Modifier.padding(5.dp))
+                            SongButtons(player, song, isLiked, playback, progress, coverColour, room.compact || watched != null)
+                            if (style.volume) PlayerVolumeRow()
+                        }
                     }
                     // Spotify-style bottom row: current audio device (Connect) on the left,
                     // share + queue on the right.
+                    val below = style.modes == ModeButtons.BELOW && !song.spoken
+                    val buttonTint = partColour(style.buttonColour) { coverColour.value }
                     PlayerConnectRow(
+                        onLyrics = openLyrics.takeIf { !song.spoken },
+                        onQueue = { if (style.panels) panels.toggle(PlayerPanel.QUEUE) else QueueSheetState.open() },
+                        panel = panels.open,
+                        shuffle = if (!below) null else ({ ShuffleButton(player, SpotifyWebPlayer.canUseSpotifyShuffle, playback.shuffleMode, player.shuffleState.value, buttonTint) }),
+                        repeat = if (!below) null else ({ RepeatButton(player, player.trackRepeat.value, buttonTint) }),
                         navController = navController,
                         context = context,
                         currentTrack = song.track,
-                        modifier = if (room.wide || room.sideBySide || room.compact || watched != null) Modifier else Modifier.offGestureHandle(),
+                        modifier = (if (moving) panels.controls() else Modifier)
+                            .then(if (room.wide || room.sideBySide || room.compact || watched != null) Modifier else Modifier.offGestureHandle()),
                     )
                 },
-                cards = { PlayerCards(navController, song, onCards, coverColour, onLyrics = { lyricsOpen.value = true }) },
+                cards = { PlayerCards(navController, song, onCards, coverColour, onLyrics = openLyrics.takeIf { !style.panels }) },
             )
         }
+        PlayerPanelPage(panels, song)
         if (lyricsOpen.value) FullScreenLyrics(song, coverColour, onClose = { lyricsOpen.value = false })
         Box(Modifier.fillMaxSize().besideSystemBars()) {
-            PlayerNoticeOnTop(Modifier.align(Alignment.TopCenter)) { lyricsOpen.value || !seekRowShown.value }
+            PlayerNoticeOnTop(Modifier.align(Alignment.TopCenter)) { lyricsOpen.value || panels.resting || !seekRowShown.value }
             if (NerdStatsState.visible) NerdStatsPanel { NerdStatsState.visible = false }
         }
         SongMeanings.request?.let { request -> MeaningSheet(request) { SongMeanings.close() } }
@@ -363,14 +426,19 @@ private fun FillMissingCover(song: PlayerSong) {
 
 /**
  * The scrolling page: the [topBar], the [artwork] and the [controls] fill the window, and the
- * [cards] follow below. On a short landscape screen the artwork stands beside the other two.
+ * [cards] follow below. On a short landscape screen, and in a wide window with panels, the artwork stands
+ * beside the other two.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerList(
     room: PlayerRoom,
     pull: PlayerPull,
+    panels: PlayerPanels,
     lyricsOpen: State<Boolean>,
     watched: Boolean,
+    /** Set for a cover that fills the top of the page. */
+    filling: CoverRoom?,
     topBar: @Composable (compact: Boolean) -> Unit,
     artwork: @Composable (Modifier) -> Unit,
     controls: @Composable ColumnScope.() -> Unit,
@@ -378,7 +446,7 @@ private fun PlayerList(
 ) {
     // A Now Playing card that opens near the bottom of the screen asks the list to scroll so
     // that what opened is visible (NowLayout.revealOnNextLayout).
-    val state = rememberLazyListState()
+    val state = panels.list
     val scope = rememberCoroutineScope()
     DisposableEffect(state) {
         val reveal = java.util.function.IntConsumer { px -> scope.launch { state.animateScrollBy(px.toFloat()) } }
@@ -390,7 +458,7 @@ private fun PlayerList(
         // Full-screen lyrics are drawn over this list and hide all of it, so it is not drawn
         // while they are open. It stays composed, which keeps its scroll position and the
         // inline lyrics card, and it is drawn again in the frame in which the lyrics close.
-        modifier = Modifier.fillMaxSize().pullsDown(pull).drawWithContent { if (!lyricsOpen.value) drawContent() },
+        modifier = Modifier.fillMaxSize().pullsDown(pull).nestedScroll(panels.keepsPlace).drawWithContent { if (!lyricsOpen.value) drawContent() },
         horizontalAlignment = Alignment.CenterHorizontally,
         // The fling ends when the list looks still, so the next tap (for example on the
         // lyrics card's full-screen button) reaches the card instead of stopping the list.
@@ -409,7 +477,11 @@ private fun PlayerList(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             topBar(true)
-                            controls()
+                            if (room.wide) {
+                                // With height to spare, the controls keep together in the middle.
+                                WideControls(controls)
+                                Spacer(Modifier)
+                            } else controls()
                         }
                     }
                 }
@@ -420,6 +492,16 @@ private fun PlayerList(
                     Box(Modifier.padding(vertical = 8.dp)) { topBar(true) }
                     artwork(Modifier.fillMaxWidth())
                     controls()
+                }
+            } else if (filling != null) {
+                PageOverCover(
+                    filling, PageStyles.current.coverReach,
+                    topBar = { Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)) { topBar(room.compact) } },
+                    cover = { artwork(Modifier) },
+                ) {
+                    Column(Modifier.fillMaxWidth().then(if (room.wide) Modifier.aboveGestureHandle() else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (room.wide) WideControls(controls) else controls()
+                    }
                 }
             } else {
                 WindowHighPage {
@@ -439,6 +521,12 @@ private fun PlayerList(
             Column(Modifier.widthIn(max = if (room.wide) PlayerCardsWidth else Dp.Unspecified)) { cards() }
         }
     }
+}
+
+/** Puts [content] into a column of its own, which moves as [modifier] says, or leaves it where it is without one. */
+@Composable
+private fun ColumnScope.Together(modifier: Modifier?, content: @Composable ColumnScope.() -> Unit) {
+    if (modifier == null) content() else Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, content = content)
 }
 
 /** The title, the seek bar and the buttons under each other, [close] together below a video. */
@@ -468,6 +556,10 @@ private fun SongTitle(
     sourceShown: Boolean,
     colour: State<Color>,
     smallCover: Boolean,
+    /** How much of the small cover and of the buttons beside the title is seen. */
+    thumb: () -> Float,
+    buttons: () -> Float,
+    onMenu: (() -> Unit)?,
 ) {
     PlayerInfo(
         song.title, song.singer, song.id, LocalContext.current, isLiked,
@@ -509,12 +601,15 @@ private fun SongTitle(
         // keeps the release visible, as in the official app.
         coverUrl = song.cover,
         showCoverThumb = smallCover,
+        thumb = thumb,
+        buttons = buttons,
+        onMenu = onMenu,
     )
 }
 
 /** The seek bar of [song] with its times and how its start gets on; [below] a video it has larger times, as in the official app. */
 @Composable
-private fun SongSeekBar(song: PlayerSong, playback: PlayerPlayback, progress: SongProgress, below: Boolean, onShown: (Boolean) -> Unit) {
+private fun SongSeekBar(song: PlayerSong, playback: PlayerPlayback, progress: SongProgress, below: Boolean, sourceShown: Boolean, onShown: (Boolean) -> Unit) {
     val loading = playback.starting && progress.loadingLong.value
     PlayerPlaybackProgress(
         position = progress.position,
@@ -524,6 +619,7 @@ private fun SongSeekBar(song: PlayerSong, playback: PlayerPlayback, progress: So
         chapters = song.episode?.chapters.orEmpty(),
         textSize = if (below) 13.sp else 11.sp,
         gap = if (below) 2.dp else 14.dp,
+        between = if (!sourceShown || below || !PageStyles.current.qualityBelow) null else ({ PlayingQuality(song.id, progress.source, progress.quality, named = false) }),
         onShown = onShown,
         onSeekFraction = { playback.seek(progress, it) },
     )
@@ -559,13 +655,14 @@ private fun SongButtons(
 
 /** What follows below the controls: the lyrics and what extensions know of the song, or the cards of an episode. */
 @Composable
-private fun PlayerCards(navController: NavController, song: PlayerSong, onCards: EpisodeOnCards, colour: State<Color>, onLyrics: () -> Unit) {
+private fun PlayerCards(navController: NavController, song: PlayerSong, onCards: EpisodeOnCards, colour: State<Color>, onLyrics: (() -> Unit)?) {
     if (song.episodeId != null) {
         song.episode?.let { EpisodeCards(it, onCards, navController) }
         return
     }
     val context = LocalContext.current
-    InlineLyrics(
+    // With lyrics inside Now Playing there is no card for them.
+    if (onLyrics != null) InlineLyrics(
         title = song.title,
         artist = song.singer,
         album = song.album,
@@ -590,12 +687,12 @@ private fun FullScreenLyrics(song: PlayerSong, colour: State<Color>, onClose: ()
 /**
  * Keeps clear of the status bar, of a cutout at the side of a phone that lies on its side, and of the navigation
  * buttons of a phone that has them. The full-screen lyrics hide the status bar; its room stays, so Now Playing does
- * not move beneath them or when they close.
+ * not move beneath them or when they close. Without [top] the page reaches behind the status bar, as a cover that fills it does.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Modifier.besideSystemBars(): Modifier =
-    windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+private fun Modifier.besideSystemBars(top: Boolean = true): Modifier =
+    (if (top) windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility) else this)
         .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         .buttonNavigationPadding()
 

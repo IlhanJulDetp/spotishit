@@ -23,8 +23,10 @@ import com.music.spotui.di.SpotifyWebPlayer
 import com.music.spotui.play.LocalShuffle
 import com.music.spotui.podcast.PodcastProgress
 import com.music.spotui.queue.QueueTools
+import com.music.spotui.stream.Lang
 import com.music.spotui.tvsync.TvCast
 import com.music.spotui.tvsync.TvMode
+import com.music.spotui.update.AppNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +55,9 @@ object RemoteFollow {
     /** Songs around the current one that are looked up at once; the whole list follows. */
     private const val SONGS_BEFORE = 5
     private const val SONGS_AFTER = 40
+
+    /** The songs of one list that are sent to the queue of another device. */
+    private const val SONGS_TO_QUEUE = 50
 
     /** For this long after a command, a state that does not show its effect yet is not displayed. */
     private const val SETTLE_MS = 3_000L
@@ -358,7 +363,7 @@ object RemoteFollow {
     /** Plays on the followed device, or continues the song it left here. False when nothing is followed. */
     fun forwardPlay(): Boolean {
         if (mode == Mode.LIVE) {
-            command("resume") { it.playing }
+            command("resume", fits = { it.playing })
             update { it.copy(playing = true) }
             return true
         }
@@ -379,7 +384,7 @@ object RemoteFollow {
     /** Pauses the followed device. False when none is followed. */
     fun forwardPause(): Boolean {
         if (mode != Mode.LIVE) return false
-        command("pause") { !it.playing }
+        command("pause", fits = { !it.playing })
         update { it.copy(playing = false, positionMs = it.position()) }
         return true
     }
@@ -389,7 +394,7 @@ object RemoteFollow {
         if (mode == Mode.NONE) return false
         val target = positionMs.coerceAtLeast(0L)
         if (mode == Mode.LIVE) {
-            command("seek_to", mapOf("value" to target)) { kotlin.math.abs(it.positionAt(System.currentTimeMillis()) - target) < 4_000L }
+            command("seek_to", mapOf("value" to target), { kotlin.math.abs(it.positionAt(System.currentTimeMillis()) - target) < 4_000L })
         }
         update { it.copy(positionMs = target) }
         return true
@@ -399,7 +404,7 @@ object RemoteFollow {
     fun forwardSkip(forward: Boolean): Boolean {
         if (mode != Mode.LIVE) return false
         val before = shown?.trackId
-        command(if (forward) "skip_next" else "skip_prev") { TrackUri.itemId(it.trackUri) != before || it.positionMs < 3_000L }
+        command(if (forward) "skip_next" else "skip_prev", fits = { TrackUri.itemId(it.trackUri) != before || it.positionMs < 3_000L })
         return true
     }
 
@@ -473,7 +478,30 @@ object RemoteFollow {
     /** Turns shuffle on or off on the followed device, whose new order is then shown. Any thread. */
     @JvmStatic
     fun forwardShuffle(on: Boolean) {
-        main.post { if (mode == Mode.LIVE) command("set_shuffling_context", mapOf("value" to on)) { it.shuffle == on } }
+        main.post { if (mode == Mode.LIVE) command("set_shuffling_context", mapOf("value" to on), { it.shuffle == on }) }
+    }
+
+    /**
+     * Adds [songs] to the end of the followed device's own queue, which plays them before the rest of
+     * its list. Returns how many are sent, or null when no device is followed. A song that Spotify does
+     * not have, such as a file of this phone, cannot play there. Any thread.
+     */
+    @JvmStatic
+    fun forwardQueue(songs: List<SongsModel>): Int? {
+        if (mode != Mode.LIVE) return null
+        // shortcut: one command for each song, so a list ends after 50; "set_queue" would take all at once.
+        val uris = songs.mapNotNull { TrackUri.itemUri(it.connectId) }.take(SONGS_TO_QUEUE)
+        main.post {
+            var told = false
+            uris.forEach { uri ->
+                val failed = {
+                    if (!told) AppNotice.error(Lang.t("The server did not answer"))
+                    told = true
+                }
+                command("add_to_queue", mapOf("track" to com.music.spotui.connect.protocol.JsonCodec.obj("uri" to uri)), { uri in it.next }, failed)
+            }
+        }
+        return uris.size
     }
 
     /** Whether the followed device plays, or null when none is followed. */
@@ -493,7 +521,12 @@ object RemoteFollow {
         SongPlayer.currentState()?.updatePlayingState(shown?.playing == true)
     }
 
-    private fun command(endpoint: String, arguments: Map<String, Any?> = emptyMap(), fits: (ClusterPlayer) -> Boolean) {
+    private fun command(
+        endpoint: String,
+        arguments: Map<String, Any?> = emptyMap(),
+        fits: (ClusterPlayer) -> Boolean,
+        failed: () -> Unit = {},
+    ) {
         val target = device?.deviceId ?: return
         expected = fits
         expectedUntilMs = SystemClock.elapsedRealtime() + SETTLE_MS
@@ -507,6 +540,7 @@ object RemoteFollow {
                 // What was shown ahead of the answer did not happen.
                 expected = null
                 evaluate()
+                failed()
             }
         }
     }

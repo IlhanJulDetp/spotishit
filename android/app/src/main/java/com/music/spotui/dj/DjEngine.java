@@ -178,6 +178,64 @@ final class DjEngine {
         changed();
     }
 
+    private List<DjThumb> savedThumbs() {
+        List<DjThumb> saved = new ArrayList<DjThumb>();
+        for (String line : DjStore.read(store.file("thumbs.tsv"))) {
+            DjThumb th = DjThumb.parse(line);
+            if (th != null) {
+                saved.add(th);
+            }
+        }
+        return saved;
+    }
+
+    /** The songs with a thumb, by their catalog ids, and whether it is up. Not on the main thread. */
+    Map<String, Boolean> thumbsBySong() throws Exception {
+        return work.submit(() -> {
+            Map<String, DjThumb> latest = new HashMap<String, DjThumb>();
+            for (DjThumb th : loaded ? thumbs : savedThumbs()) {
+                DjThumb before = latest.get(th.sid);
+                if (before == null || th.ts >= before.ts) {
+                    latest.put(th.sid, th);
+                }
+            }
+            Map<String, Boolean> out = new HashMap<String, Boolean>();
+            for (DjThumb th : latest.values()) {
+                out.put(th.sid, th.up);
+            }
+            return out;
+        }).get(15, TimeUnit.SECONDS);
+    }
+
+    /** Forgets the thumbs of the song [sid], which the listener took back on a linked computer. */
+    void unthumb(final String sid) {
+        work.execute(() -> {
+            load();
+            if (!thumbs.removeIf(th -> th.sid.equals(sid))) {
+                return;
+            }
+            List<String> lines = new ArrayList<String>();
+            for (DjThumb th : thumbs) {
+                lines.add(th.line());
+            }
+            DjStore.write(store.file("thumbs.tsv"), lines);
+            taste = null;
+            saveState();
+            changed();
+            com.music.spotui.desk.DeskLink.INSTANCE.setupChanged();
+        });
+    }
+
+    /** Takes the vibe [name], which the listener chose on a linked computer, for the next session. */
+    void prefer(final String name) {
+        DjMood chosen = DjMood.preset(name);
+        settings.put("mood", chosen.line());
+        if (!active && !starting) {
+            mood = chosen;
+            changed();
+        }
+    }
+
     private void load() {
         if (loaded) {
             return;
@@ -188,12 +246,7 @@ final class DjEngine {
         graph.load(DjStore.read(store.file("graph.tsv")));
         Properties p = store.props("state.properties");
         bandit.load(p.getProperty("bandit"), DjTaste.PARTS + 1);
-        for (String line : DjStore.read(store.file("thumbs.tsv"))) {
-            DjThumb th = DjThumb.parse(line);
-            if (th != null) {
-                thumbs.add(th);
-            }
-        }
+        thumbs.addAll(savedThumbs());
         for (String line : DjStore.read(store.file("pool.tsv"))) {
             String[] parts = line.split("\t", -1);
             if (parts.length < 5) {
@@ -1213,6 +1266,7 @@ final class DjEngine {
         DjPlanner.thumb(session, bandit, lane, taste(false).part, track, th.up, features.get(track.sid), mood);
         taste = null;
         saveState();
+        com.music.spotui.desk.DeskLink.INSTANCE.setupChanged();
     }
 
     int currentThumb() {

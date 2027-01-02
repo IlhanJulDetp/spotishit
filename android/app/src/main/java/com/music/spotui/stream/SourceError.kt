@@ -11,7 +11,10 @@
 
 package com.music.spotui.stream
 
+import android.content.Context
+import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.HttpDataSource
+import com.music.spotui.cache.DeferredStreamDataSource
 import com.music.spotui.di.PlaybackRecoveryPolicy
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.api.v1.PluginError
@@ -22,9 +25,10 @@ import com.music.spotui.plugin.host.ServerFailures
  * What went wrong when one source was asked for a song or played it, for a listener who chose that
  * source: [words] name the kind of error in the app's language ("Rate limited", "Doesn't have this
  * track", "Server error 503"), [own] is what the source said about it, or empty when that says no
- * more.
+ * more. [weight] is how much the error tells about why a song does not play: [LACKS], [FAILED] or
+ * [PLAYED].
  */
-internal class SourceError private constructor(val words: String, val own: String = "") {
+internal class SourceError private constructor(val words: String, val own: String = "", val weight: Int = FAILED) {
     /** For the source's row in a list: the kind of error, then the source's own words. */
     val line: String get() = if (own.isEmpty()) words else "$words · $own"
 
@@ -32,6 +36,15 @@ internal class SourceError private constructor(val words: String, val own: Strin
     fun notice(name: String): String = "$name: $words"
 
     companion object {
+        /** The source does not have the song, like many others. */
+        const val LACKS = 0
+
+        /** The source may have the song, but something else kept it from answering. */
+        const val FAILED = 1
+
+        /** The source had the song, and its stream did not play. */
+        const val PLAYED = 2
+
         /** Longest message of a source shown in a row, and the longest that stands for an unnamed error. */
         private const val MAX_OWN = 140
         private const val MAX_WORDS = 40
@@ -51,7 +64,7 @@ internal class SourceError private constructor(val words: String, val own: Strin
                 error.causeError?.let { of(it, providerId) } ?: ownWords(error.userMessage)
             is PluginHostError.AllProvidersFailed ->
                 (error.attempts.firstOrNull { it.providerId == providerId } ?: error.attempts.lastOrNull())
-                    ?.let { of(it.error, providerId) } ?: SourceError(Lang.t("Doesn't have this track"))
+                    ?.let { of(it.error, providerId) } ?: lacks()
             is PluginHostError.PluginReported -> reported(error.pluginError, providerId)
             is PluginHostError.Timeout -> SourceError(Lang.t("Timed out"))
             is PluginHostError.RemoteDead, is PluginHostError.BindingFailed -> SourceError(Lang.t("Extension stopped"))
@@ -66,6 +79,8 @@ internal class SourceError private constructor(val words: String, val own: Strin
                 error.code == PluginContract.ErrorCode.ERROR_RATE_LIMITED || status == "429" || BUSY.containsMatchIn(said) ->
                     Lang.t("Rate limited")
                 "browser check" in said -> Lang.t("Browser check needed")
+                // A server that fails while an extension signs in is no reason for the listener to sign in.
+                status?.startsWith("5") == true -> Lang.format("Server error {}", status)
                 error.code == PluginContract.ErrorCode.ERROR_AUTH_REQUIRED -> Lang.t("Sign in needed")
                 error.code == PluginContract.ErrorCode.ERROR_ACCOUNT_SUSPENDED -> Lang.t("Account suspended")
                 error.code == PluginContract.ErrorCode.ERROR_QUALITY_UNAVAILABLE -> Lang.t("Not in this quality")
@@ -73,25 +88,65 @@ internal class SourceError private constructor(val words: String, val own: Strin
                 said.contains("timed out", ignoreCase = true) || said.contains("timeout", ignoreCase = true) -> Lang.t("Timed out")
                 error.code == PluginContract.ErrorCode.ERROR_NETWORK || ServerFailures.named(said) ->
                     Lang.t("Could not be reached")
-                error.code == PluginContract.ErrorCode.ERROR_NOT_FOUND -> Lang.t("Doesn't have this track")
+                error.code == PluginContract.ErrorCode.ERROR_NOT_FOUND -> lacks().words
                 else -> return ownWords(error.userMessage?.takeIf { it.isNotBlank() } ?: error.message)
             }
             // The technical message tells more than the one written for listeners.
             val own = withoutName(plain(error.message.ifBlank { error.userMessage.orEmpty() }), providerId)
-            return SourceError(words, if (own.equals(words, ignoreCase = true) || SAYS_NO_MORE.containsMatchIn(own)) "" else own)
+            return SourceError(
+                words,
+                if (own.equals(words, ignoreCase = true) || SAYS_NO_MORE.containsMatchIn(own)) "" else own,
+                if (words == lacks().words) LACKS else FAILED,
+            )
+        }
+
+        private fun lacks() = SourceError(Lang.t("Doesn't have this track"), weight = LACKS)
+
+        private fun played(words: String) = SourceError(words, weight = PLAYED)
+
+        /** The source's recording of the song lasts longer or shorter than the song itself. */
+        fun anotherVersion(): SourceError = played(Lang.t("Has another version"))
+
+        /** Why Direct did not play the song that it was asked for last. */
+        fun ofDirect(context: Context): SourceError = ofDirect(ProtectedDiagnostics.lastStatus(context))
+
+        /** The reason that an attempt of Direct recorded in [status]. */
+        internal fun ofDirect(status: String): SourceError {
+            val reason = status.substringAfter("phase=").substringBefore(" stage=")
+            val number = STATUS.find(reason)?.groupValues?.get(1)
+            return played(
+                when {
+                    number == "429" || BUSY.containsMatchIn(reason) -> Lang.t("Rate limited")
+                    "license" in reason -> Lang.t("The license was refused")
+                    number != null -> Lang.format("Server error {}", number)
+                    DirectFailureCause.namesServers(status) -> Lang.t("Could not be reached")
+                    else -> Lang.t("The file didn't play")
+                },
+            )
         }
 
         /** Why the player could not play the stream of a source: [error], or null when the stream ended too early. */
         fun ofStream(error: Throwable?): SourceError {
-            if (error == null) return SourceError(Lang.t("The stream ended early"))
+            if (error == null) return played(Lang.t("The stream ended early"))
             val status = generateSequence(error) { it.cause }.take(12)
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
-            return when {
-                status == 429 -> SourceError(Lang.t("Rate limited"))
-                status != null -> SourceError(Lang.format("Server error {}", status))
-                PlaybackRecoveryPolicy.isNetworkThrowable(error) -> SourceError(Lang.t("Could not be reached"))
-                else -> SourceError(Lang.t("The file didn't play"))
-            }
+            // Media3 groups its codes by thousands: reading the file, decoding it, the output, the license.
+            val kind = (error as? PlaybackException)?.errorCode ?: 0
+            return played(
+                when {
+                    status == 429 -> Lang.t("Rate limited")
+                    status != null -> Lang.format("Server error {}", status)
+                    DeferredStreamDataSource.isOutdatedCopy(error) -> Lang.t("Sent another file")
+                    DeferredStreamDataSource.isSourceUnavailable(error) -> Lang.t("No longer has this track")
+                    PlaybackRecoveryPolicy.isNetworkThrowable(error) -> Lang.t("Could not be reached")
+                    kind == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> Lang.t("The stream ended early")
+                    kind / 1000 == 3 -> Lang.t("The file is damaged")
+                    kind / 1000 == 4 -> Lang.t("This phone can't decode it")
+                    kind / 1000 == 5 -> Lang.t("The sound output failed")
+                    kind / 1000 == 6 -> Lang.t("The license was refused")
+                    else -> Lang.t("The file didn't play")
+                },
+            )
         }
 
         /** An error without a kind of its own: the first words of [text] stand for it. */

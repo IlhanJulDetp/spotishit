@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -105,6 +106,7 @@ import com.music.spotui.update.canCancel
 import com.music.spotui.update.message
 import com.music.spotui.update.playbackStatusAccent
 import com.music.spotui.vibes.ButtonStyle
+import com.music.spotui.vibes.ModeButtons
 import com.music.spotui.vibes.PageStyles
 import com.music.spotui.vibes.Part
 import com.music.spotui.vibes.PartColour
@@ -133,6 +135,8 @@ internal fun PlayerPlaybackProgress(
     textSize: androidx.compose.ui.unit.TextUnit = 11.sp,
     /** The room above the bar. */
     gap: Dp = 14.dp,
+    /** What stands between the times while nothing else has to. */
+    between: (@Composable () -> Unit)? = null,
     onShown: (Boolean) -> Unit,
     onSeekFraction: (Float) -> Unit,
 ) {
@@ -147,7 +151,11 @@ internal fun PlayerPlaybackProgress(
     val elapsedSeconds = elapsedMillis / 1000
     val durationSeconds = durationMillis / 1000
     val elapsedLabel = remember(elapsedSeconds) { trackTime(elapsedMillis) }
-    val durationLabel = remember(durationSeconds) { trackTime(durationMillis) }
+    val timeLeft = PageStyles.current.timeLeft && durationSeconds > 0
+    val endSeconds = if (timeLeft) (durationSeconds - elapsedSeconds).coerceAtLeast(0) else durationSeconds
+    val side = if (PageStyles.current.coverFills) 12.dp else 28.dp
+    // The mark keeps the minus before the time in languages that are read from right to left.
+    val durationLabel = remember(endSeconds, timeLeft) { (if (timeLeft) "\u200E-" else "") + trackTime(endSeconds * 1000) }
     // A live radio stream has no length to seek in: the bar stays full and reads "Live".
     val liveStream = com.music.spotui.radio.RadioDirectory.isRadio(SongPlayer.currentRequest)
     val liveFraction = if (liveStream) 1f else if (durationMillis > 0) {
@@ -172,7 +180,8 @@ internal fun PlayerPlaybackProgress(
             .customizePart(Part.SEEK)
             // The handle and some seek bar styles are drawn past the slider's own height.
             .redrawnAlone(room = 24.dp)
-            .padding(28.dp, gap, 28.dp, 0.dp),
+            // Under a cover from edge to edge the bar begins where the title does.
+            .padding(side, gap, side, 0.dp),
         colors = SliderDefaults.colors(
             thumbColor = Color.White,
             activeTrackColor = Color.White,
@@ -224,6 +233,8 @@ internal fun PlayerPlaybackProgress(
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
+                } else if (message == null && between != null && com.music.spotui.update.LocalNoticePill.current.spec == null) {
+                    between()
                 } else if (message == null) {
                     NoticePill()
                 } else {
@@ -345,13 +356,10 @@ fun PlayerFull(
     playbackStarting: Boolean = false,
 ) {
     val vibe = Vibes.current
-    val shuffleSource = remember { MutableInteractionSource() }
-    val repeatSource = remember { MutableInteractionSource() }
     val playSource = remember { MutableInteractionSource() }
-    var showSpotifyShuffleMenu by remember { mutableStateOf(false) }
-    val tint = partColour(PageStyles.current.buttonColour) { coverColor }
+    val page = PageStyles.current
+    val tint = partColour(page.buttonColour) { coverColor }
     val activeTint = activeControlTint(idle = tint)
-    val shuffleActive = if (spotifyShuffleAvailable) spotifyShuffleMode.isEnabled() else shuffle
     val connectionWait by SongPlayer.connectionWait.collectAsState()
     val cancelWait = connectionWait.canCancel
     val showSpinner = cancelWait || (connectionWait == SongPlayer.ConnectionWait.NONE &&
@@ -364,10 +372,12 @@ fun PlayerFull(
         else -> "Play"
     })
 
-    var showRepeatTimes by remember { mutableStateOf(false) }
-    if (showRepeatTimes) RepeatTimes.Sheet(playerViewModel) { showRepeatTimes = false }
+    val beside = page.modes == ModeButtons.BESIDE
+    val skipSize = if (page.largeButtons) 46.dp else 35.dp
+    // A play button without a face is larger: nothing but its symbol is seen.
+    val playSize = if (!page.largeButtons) 64.dp else if (vibe.button == ButtonStyle.MINIMAL) 88.dp else 76.dp
     Row(verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = if (episode || beside) Arrangement.SpaceBetween else Arrangement.SpaceEvenly,
         modifier = Modifier
             .fillMaxWidth()
             .customizePart(Part.BUTTONS)
@@ -376,100 +386,13 @@ fun PlayerFull(
         // An episode has the podcast buttons in place of shuffle, previous, next and repeat:
         // speed, back and forward by the chosen length, and the sleep timer.
         val inRoomUi = com.music.spotui.room.RoomUi.sessionActive
-        val dimModeButtons = inRoomUi && com.music.spotui.room.RoomGate.dimsRepeatAndShuffle()
         val dimSkipButtons = inRoomUi && com.music.spotui.room.RoomGate.isGuest && !com.music.spotui.room.RoomGate.guestCanControl
-        val modeTint = if (dimModeButtons) tint.copy(alpha = 0.38f) else tint
         val skipTint = if (dimSkipButtons) tint.copy(alpha = 0.38f) else tint
-        if (episode) EpisodeSpeedButton(tint) else Box {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .vibePress(shuffleSource, strength = 0.8f)
-                    .clickable(
-                        enabled = !dimModeButtons,
-                        interactionSource = shuffleSource,
-                        indication = null
-                    ) {
-                        if (spotifyShuffleAvailable) {
-                            showSpotifyShuffleMenu = true
-                        } else {
-                            playerViewModel.updateShuffleState(!shuffle)
-                        }
-                    }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-            ) {
-                Icon(
-                    modifier = Modifier.size(25.dp),
-                    tint = if (shuffleActive && !dimModeButtons) activeTint else modeTint,
-                    painter = painterResource(id = if (spotifyShuffleAvailable && spotifyShuffleMode == SpotifyShuffleMode.SMART_SHUFFLE) R.drawable.ic_player_smart_shuffle else R.drawable.ic_player_shuffle),
-                    contentDescription = when {
-                        spotifyShuffleMode == SpotifyShuffleMode.SMART_SHUFFLE -> "Spotify Smart Shuffle"
-                        spotifyShuffleMode == SpotifyShuffleMode.SHUFFLE -> "Spotify Shuffle"
-                        spotifyShuffleAvailable -> "Spotify shuffle options"
-                        shuffleActive -> "Shuffle on"
-                        else -> "Toggle shuffle"
-                    },
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(if (shuffleActive) activeTint else Color.Transparent),
-                )
-            }
-            if (showSpotifyShuffleMenu && spotifyShuffleAvailable) {
-                DropdownMenu(
-                    expanded = true,
-                    onDismissRequest = { showSpotifyShuffleMenu = false },
-                    modifier = Modifier.themedBackground(ZiroSurfaceRaised),
-                ) {
-                    SpotifyShuffleMode.offered(context).forEach { mode ->
-                        DropdownMenuItem(
-                            text = { Text(mode.label, color = Color.White, fontSize = 14.sp) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(id = if (mode == SpotifyShuffleMode.SMART_SHUFFLE) R.drawable.ic_player_smart_shuffle else R.drawable.ic_player_shuffle),
-                                    tint = if (mode.isEnabled()) accentOnDark(AppPalette) else Color.LightGray,
-                                    modifier = Modifier.size(20.dp),
-                                    contentDescription = "",
-                                )
-                            },
-                            onClick = {
-                                // A Spotify mode replaces local shuffle, so local shuffle is
-                                // switched off when it is on. Choosing a mode never switches it on.
-                                if (shuffle) playerViewModel.updateShuffleState(false)
-                                SpotifyWebPlayer.setSpotifyShuffleMode(mode)
-                                showSpotifyShuffleMenu = false
-                            },
-                        )
-                    }
-                    // While shuffle is on, the songs after the current one can be put in a new
-                    // random order.
-                    if (spotifyShuffleMode.isEnabled()) {
-                        DropdownMenuItem(
-                            text = { Text(com.music.spotui.stream.Lang.t("Shuffle again"), color = Color.White, fontSize = 14.sp) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_player_shuffle),
-                                    tint = accentOnDark(AppPalette),
-                                    modifier = Modifier.size(20.dp),
-                                    contentDescription = "",
-                                )
-                            },
-                            onClick = {
-                                showSpotifyShuffleMenu = false
-                                com.music.spotui.play.LocalShuffle.reshuffle()
-                            },
-                        )
-                    }
-                }
-            }
-        }
+        if (episode) EpisodeSpeedButton(tint) else if (beside) ShuffleButton(playerViewModel, spotifyShuffleAvailable, spotifyShuffleMode, shuffle, tint)
         if (episode) EpisodeSkipButton(forward = false, tint) else VibeControl(
-            painter = painterResource(id = R.drawable.ic_player_back),
+            painter = painterResource(id = if (page.doubleArrows) R.drawable.ic_player_back_double else R.drawable.ic_player_back),
             contentDescription = "Previous",
-            iconSize = 35.dp,
+            iconSize = skipSize,
             tint = skipTint,
             direction = -1,
             cover = coverColor,
@@ -492,9 +415,9 @@ fun PlayerFull(
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
                     .vibePress(playSource)
-                    // requiredSize forces an exact 64×64 square even if the parent Column
+                    // requiredSize forces an exact square even if the parent Column
                     // constrains height — .size() alone let it get squished into an ellipse.
-                    .requiredSize(64.dp)
+                    .requiredSize(playSize)
                     .clip(CircleShape)
                     .themedBackground(tint)
                     .semantics { contentDescription = transportLabel }
@@ -509,7 +432,7 @@ fun PlayerFull(
                     loading = showSpinner,
                     playing = songPlayingState && connectionWait == SongPlayer.ConnectionWait.NONE,
                     tint = PartColour.on(tint),
-                    size = 28.dp,
+                    size = playSize * 0.44f,
                     stroke = 3.dp,
                     starting = playbackStarting && connectionWait == SongPlayer.ConnectionWait.NONE,
                     waiting = cancelWait,
@@ -524,16 +447,17 @@ fun PlayerFull(
                 label = transportLabel,
                 cover = coverColor,
                 onClick = { togglePlayback() },
-                modifier = Modifier.requiredSize(64.dp),
+                modifier = Modifier.requiredSize(playSize),
+                size = playSize,
                 starting = playbackStarting && connectionWait == SongPlayer.ConnectionWait.NONE,
                 waiting = cancelWait,
             )
         }
 
         if (episode) EpisodeSkipButton(forward = true, tint) else VibeControl(
-            painter = painterResource(id = R.drawable.ic_player_skip),
+            painter = painterResource(id = if (page.doubleArrows) R.drawable.ic_player_forward_double else R.drawable.ic_player_skip),
             contentDescription = "Next",
-            iconSize = 35.dp,
+            iconSize = skipSize,
             tint = skipTint,
             direction = 1,
             cover = coverColor,
@@ -543,43 +467,164 @@ fun PlayerFull(
                     isSongLiked(context, playerViewModel.currentSongId.value.toString())
             },
         )
-        if (episode) EpisodeSleepButton(tint, activeTint) else Column(
+        if (episode) EpisodeSleepButton(tint, activeTint) else if (beside) RepeatButton(playerViewModel, repeat, tint)
+    }
+}
+
+/** The shuffle button with its choices for a Spotify device. */
+@Composable
+internal fun ShuffleButton(
+    playerViewModel: PlayerViewModel,
+    spotifyShuffleAvailable: Boolean,
+    spotifyShuffleMode: SpotifyShuffleMode,
+    shuffle: Boolean,
+    tint: Color,
+) {
+    val context = LocalContext.current
+    val shuffleSource = remember { MutableInteractionSource() }
+    var showSpotifyShuffleMenu by remember { mutableStateOf(false) }
+    val activeTint = activeControlTint(idle = tint)
+    val shuffleActive = if (spotifyShuffleAvailable) spotifyShuffleMode.isEnabled() else shuffle
+    val dimModeButtons = modesAreTheHosts()
+    val modeTint = if (dimModeButtons) tint.copy(alpha = 0.38f) else tint
+    Box {
+        Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .vibePress(repeatSource, strength = 0.8f)
-                .combinedClickable(
+                .vibePress(shuffleSource, strength = 0.8f)
+                .clickable(
                     enabled = !dimModeButtons,
-                    interactionSource = repeatSource,
-                    indication = null,
-                    onLongClickLabel = Lang.t("Repeat a few times"),
-                    onLongClick = { if (RepeatTimes.possible()) showRepeatTimes = true },
+                    interactionSource = shuffleSource,
+                    indication = null
                 ) {
-                    playerViewModel.cycleTrackRepeat()
+                    if (spotifyShuffleAvailable) {
+                        showSpotifyShuffleMenu = true
+                    } else {
+                        playerViewModel.updateShuffleState(!shuffle)
+                    }
                 }
                 .padding(horizontal = 4.dp, vertical = 2.dp),
         ) {
-            val replaysLeft = playerViewModel.replaysLeft.value
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    modifier = Modifier.size(22.dp),
-                    tint = if (repeat != TrackRepeat.OFF && !dimModeButtons) activeTint else modeTint,
-                    painter = painterResource(id = if (replaysLeft > 0) R.drawable.ic_repeat else repeatIcon(repeat)),
-                    contentDescription = when {
-                        replaysLeft == 1 -> TrackRepeat.ONCE.label
-                        replaysLeft > 1 -> Lang.format("Repeat {} times", replaysLeft)
-                        else -> repeat.label
-                    },
-                )
-                if (replaysLeft > 0) RepeatTimes.Left(replaysLeft, activeTint)
-            }
+            Icon(
+                modifier = Modifier.size(25.dp),
+                tint = if (shuffleActive && !dimModeButtons) activeTint else modeTint,
+                painter = painterResource(id = if (spotifyShuffleAvailable && spotifyShuffleMode == SpotifyShuffleMode.SMART_SHUFFLE) R.drawable.ic_player_smart_shuffle else R.drawable.ic_player_shuffle),
+                contentDescription = when {
+                    spotifyShuffleMode == SpotifyShuffleMode.SMART_SHUFFLE -> "Spotify Smart Shuffle"
+                    spotifyShuffleMode == SpotifyShuffleMode.SHUFFLE -> "Spotify Shuffle"
+                    spotifyShuffleAvailable -> "Spotify shuffle options"
+                    shuffleActive -> "Shuffle on"
+                    else -> "Toggle shuffle"
+                },
+            )
             Spacer(modifier = Modifier.height(3.dp))
             Box(
                 modifier = Modifier
                     .size(4.dp)
                     .clip(CircleShape)
-                    .background(if (repeat != TrackRepeat.OFF && !dimModeButtons) activeTint else Color.Transparent),
+                    .background(if (shuffleActive) activeTint else Color.Transparent),
             )
         }
+        if (showSpotifyShuffleMenu && spotifyShuffleAvailable) {
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { showSpotifyShuffleMenu = false },
+                modifier = Modifier.themedBackground(ZiroSurfaceRaised),
+            ) {
+                SpotifyShuffleMode.offered(context).forEach { mode ->
+                    DropdownMenuItem(
+                        text = { Text(mode.label, color = Color.White, fontSize = 14.sp) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(id = if (mode == SpotifyShuffleMode.SMART_SHUFFLE) R.drawable.ic_player_smart_shuffle else R.drawable.ic_player_shuffle),
+                                tint = if (mode.isEnabled()) accentOnDark(AppPalette) else Color.LightGray,
+                                modifier = Modifier.size(20.dp),
+                                contentDescription = "",
+                            )
+                        },
+                        onClick = {
+                            // A Spotify mode replaces local shuffle, so local shuffle is
+                            // switched off when it is on. Choosing a mode never switches it on.
+                            if (shuffle) playerViewModel.updateShuffleState(false)
+                            SpotifyWebPlayer.setSpotifyShuffleMode(mode)
+                            showSpotifyShuffleMenu = false
+                        },
+                    )
+                }
+                // While shuffle is on, the songs after the current one can be put in a new
+                // random order.
+                if (spotifyShuffleMode.isEnabled()) {
+                    DropdownMenuItem(
+                        text = { Text(com.music.spotui.stream.Lang.t("Shuffle again"), color = Color.White, fontSize = 14.sp) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_player_shuffle),
+                                tint = accentOnDark(AppPalette),
+                                modifier = Modifier.size(20.dp),
+                                contentDescription = "",
+                            )
+                        },
+                        onClick = {
+                            showSpotifyShuffleMenu = false
+                            com.music.spotui.play.LocalShuffle.reshuffle()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** True in a room where only the host decides on shuffle and repeat. */
+@Composable
+private fun modesAreTheHosts(): Boolean = com.music.spotui.room.RoomUi.sessionActive && com.music.spotui.room.RoomGate.dimsRepeatAndShuffle()
+
+/** The repeat button. Holding it asks how many times the song is played. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun RepeatButton(playerViewModel: PlayerViewModel, repeat: TrackRepeat, tint: Color) {
+    val repeatSource = remember { MutableInteractionSource() }
+    val activeTint = activeControlTint(idle = tint)
+    val dimModeButtons = modesAreTheHosts()
+    val modeTint = if (dimModeButtons) tint.copy(alpha = 0.38f) else tint
+    var showRepeatTimes by remember { mutableStateOf(false) }
+    if (showRepeatTimes) RepeatTimes.Sheet(playerViewModel) { showRepeatTimes = false }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .vibePress(repeatSource, strength = 0.8f)
+            .combinedClickable(
+                enabled = !dimModeButtons,
+                interactionSource = repeatSource,
+                indication = null,
+                onLongClickLabel = Lang.t("Repeat a few times"),
+                onLongClick = { if (RepeatTimes.possible()) showRepeatTimes = true },
+            ) {
+                playerViewModel.cycleTrackRepeat()
+            }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    ) {
+        val replaysLeft = playerViewModel.replaysLeft.value
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                modifier = Modifier.size(22.dp),
+                tint = if (repeat != TrackRepeat.OFF && !dimModeButtons) activeTint else modeTint,
+                painter = painterResource(id = if (replaysLeft > 0) R.drawable.ic_repeat else repeatIcon(repeat)),
+                contentDescription = when {
+                    replaysLeft == 1 -> TrackRepeat.ONCE.label
+                    replaysLeft > 1 -> Lang.format("Repeat {} times", replaysLeft)
+                    else -> repeat.label
+                },
+            )
+            if (replaysLeft > 0) RepeatTimes.Left(replaysLeft, activeTint)
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(if (repeat != TrackRepeat.OFF && !dimModeButtons) activeTint else Color.Transparent),
+        )
     }
 }
 

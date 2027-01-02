@@ -139,7 +139,10 @@ class TestRunsPlugin : Plugin<Project> {
                 task.jvmArgs(LIGHT)
                 task.maxHeapSize = "800m"
                 task.maxParallelForks = 1
-                task.timeout.set(Duration.ofMinutes(15))
+                // What the tests leave behind fills the memory of a process that runs all of them, as on a computer
+                // with few processors. There the next classes get a new process.
+                task.forkEvery = CLASSES_IN_A_PROCESS
+                task.timeout.set(Duration.ofMinutes(60L / TestPlan.PARTS))
                 // Failed tests are reported by the recording task; only a process that breaks off fails here.
                 task.ignoreFailures = true
                 task.reports.html.required.set(false)
@@ -211,6 +214,7 @@ class TestRunsPlugin : Plugin<Project> {
         private fun processLimit(project: Project): Int = if (LightBuildsPlugin.asksForLint(project)) minOf(TestPlan.PARTS, PARTS_WITH_LINT) else TestPlan.PARTS
 
         private const val PARTS_WITH_LINT = 3
+        private const val CLASSES_IN_A_PROCESS = 300L
 
         private fun extent(project: Project): Extent {
             val asked = project.gradle.startParameter.taskNames.map { it.substringAfterLast(':') }

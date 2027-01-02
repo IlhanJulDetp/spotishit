@@ -18,6 +18,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.music.spotui.orpheon.OrpheonAuthHost
 import com.music.spotui.plugin.api.sandbox.ExtensionStorage
+import com.music.spotui.plugin.api.v1.PluginStatus
+import com.music.spotui.plugin.host.PluginHostResult
 import com.music.spotui.plugin.host.discovery.DiscoveredPlugin
 import com.music.spotui.plugins.SpotishitPlugins
 import com.music.spotui.stream.Lang
@@ -26,7 +28,9 @@ import com.music.spotui.update.AppNoticeKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -85,7 +89,7 @@ object AutomaticChecks {
     private const val OFFER_GRACE_MS = 3_000L
 
     /** How long a check waits for an extension to prepare its runtime start address. */
-    private const val RUNTIME_URL_WAIT_MS = 4_000L
+    private const val RUNTIME_URL_WAIT_MS = 8_000L
 
     /** Time between two reads of the runtime start address. */
     private const val RUNTIME_URL_RETRY_MS = 150L
@@ -204,17 +208,14 @@ object AutomaticChecks {
         waitedMs: Long = 0L,
     ): Boolean {
         if (OrpheonAuthHost.busy()) return false
-        val url = startUrlFor(plugin)
+        // Some extensions prepare a short-lived verification address themselves, off the main thread.
+        // They are asked for it first, because the one they stored may have ended meanwhile.
+        val prepares = plugin.signInRuntimeUrl && plugin.signInUrl.isNullOrBlank()
+        val url = if (prepares && waitedMs == 0L) null else startUrlFor(plugin)
         if (url == null) {
-            // Some extensions prepare a short-lived verification address off the main thread, so
-            // it can be missing for a moment after the check is requested.
-            if (plugin.signInRuntimeUrl && plugin.signInUrl.isNullOrBlank() && waitedMs < RUNTIME_URL_WAIT_MS) {
-                main.postDelayed({
-                    if (OrpheonAuthHost.busy()) return@postDelayed
-                    if (!open(app, plugin, quiet, visible, waitedMs + RUNTIME_URL_RETRY_MS)) {
-                        onStartUnavailable(app, plugin, quiet)
-                    }
-                }, RUNTIME_URL_RETRY_MS)
+            if (prepares && waitedMs < RUNTIME_URL_WAIT_MS) {
+                val again = { open(app, plugin, quiet, visible, waitedMs + RUNTIME_URL_RETRY_MS) }
+                if (waitedMs == 0L) askForAddress(plugin) { main.post { again() } } else main.postDelayed({ again() }, RUNTIME_URL_RETRY_MS)
                 return true
             }
             onStartUnavailable(app, plugin, quiet)
@@ -253,6 +254,26 @@ object AutomaticChecks {
             AppNotice.show(Lang.format("Running {}'s browser check…", name), AppNoticeKind.INFO, ACTION_NOTICE_MS)
         }
         return opened
+    }
+
+    /**
+     * Starts [plugin] and asks for its status, upon which it prepares the address of its check and drops one that
+     * has ended, and calls [then]. The extension writes the address after its answer, so it is kept running until
+     * the address is there; otherwise it could be closed as idle before that when several others are in use.
+     */
+    private fun askForAddress(plugin: DiscoveredPlugin, then: () -> Unit) {
+        val bindings = SpotishitPlugins.host?.bindingManager ?: return then()
+        scope.launch {
+            bindings.holdLease(plugin.pluginId, 2 * RUNTIME_URL_WAIT_MS).use {
+                bindings.execute<PluginStatus>(plugin, "check_address", RUNTIME_URL_WAIT_MS) { session ->
+                    val status = session.root.status ?: session.initialStatus
+                    bindings.recordStatus(plugin.pluginId, status)
+                    PluginHostResult.Success(status)
+                }
+                then()
+                withTimeoutOrNull(RUNTIME_URL_WAIT_MS) { while (startUrlFor(plugin) == null) delay(RUNTIME_URL_RETRY_MS) }
+            }
+        }
     }
 
     /** The page to open for [plugin]: its runtime address when it prepares one, else its fixed one. */

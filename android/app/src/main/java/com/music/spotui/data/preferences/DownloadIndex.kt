@@ -84,9 +84,14 @@ data class IndexFile(
 /**
  * The download index of one directory. All reads and writes are serialized on an internal
  * lock, and the constructor loads the index from disk. [folders] are further folders of the app
- * whose files belong to the index.
+ * whose files belong to the index. Without [checked] the entries are not compared with their files
+ * yet, which takes seconds for thousands of songs; [dropUnusable] does that later.
  */
-class DownloadIndex(private val directory: File, private val folders: List<File> = emptyList()) {
+class DownloadIndex(
+    private val directory: File,
+    private val folders: List<File> = emptyList(),
+    checked: Boolean = true,
+) {
 
     private val lock = Any()
 
@@ -111,7 +116,7 @@ class DownloadIndex(private val directory: File, private val folders: List<File>
         private set
 
     init {
-        load()
+        load(checked)
     }
 
     fun get(songId: String): DownloadEntry? = published[songId]
@@ -152,10 +157,29 @@ class DownloadIndex(private val directory: File, private val folders: List<File>
         }
     }
 
-    /** Re-reads the index from disk and drops entries whose files are gone or unusable. */
-    fun load() {
+    /** Re-reads the index from disk and, when [checked], drops entries whose files are gone or unusable. */
+    fun load(checked: Boolean = true) {
         read()
         synchronized(lock) { publishLocked() }
+        if (checked) dropUnusable()
+    }
+
+    /**
+     * Drops the entries whose files are gone or unusable, and returns whether there were any. The
+     * files are looked at without the lock; an entry that was replaced meanwhile is kept.
+     */
+    fun dropUnusable(): Boolean {
+        val unusable = published.mapNotNull { (songId, entry) -> invalidReason(entry)?.let { Triple(songId, entry, it) } }
+        if (unusable.isEmpty()) return false
+        synchronized(lock) {
+            val gone = unusable.filter { (songId, entry) -> entries[songId] === entry }
+            for ((songId, entry, reason) in gone) {
+                entries.remove(songId)
+                retainDroppedLocked(songId, entry, reason)
+            }
+            if (gone.isNotEmpty()) persistLocked()
+            return gone.isNotEmpty()
+        }
     }
 
     private fun publishLocked() {
@@ -179,17 +203,7 @@ class DownloadIndex(private val directory: File, private val folders: List<File>
                 backupUnreadableIndexLocked()
                 return
             }
-            var dropped = false
-            for ((songId, entry) in file.entries) {
-                val reason = invalidReason(entry)
-                if (reason == null) {
-                    entries[songId] = entry
-                } else {
-                    dropped = true
-                    retainDroppedLocked(songId, entry, reason)
-                }
-            }
-            if (dropped) persistLocked()
+            entries.putAll(file.entries)
         }
     }
 
@@ -199,19 +213,12 @@ class DownloadIndex(private val directory: File, private val folders: List<File>
      */
     fun sweep() {
         synchronized(lock) {
-            val referenced = entries.values
-                .map { runCatching { File(it.path).canonicalPath }.getOrNull() }
-                .filterNotNull()
-                .toSet()
-            directory.listFiles()?.forEach { file ->
-                if (file.isDirectory) return@forEach
-                val name = file.name
-                if (name == INDEX_NAME) return@forEach
-                if (name.endsWith(".corrupt")) return@forEach
-                val path = runCatching { file.canonicalPath }.getOrNull() ?: return@forEach
-                if (path in referenced) return@forEach
-                if (!isDebrisName(name)) return@forEach
-                runCatching { file.delete() }
+            val debris = directory.listFiles { file -> !file.isDirectory && isDebrisName(file.name) }.orEmpty()
+            if (debris.isEmpty()) return
+            val referenced = entries.values.mapNotNullTo(HashSet()) { runCatching { File(it.path).canonicalPath }.getOrNull() }
+            for (file in debris) {
+                val path = runCatching { file.canonicalPath }.getOrNull() ?: continue
+                if (path !in referenced) runCatching { file.delete() }
             }
         }
     }

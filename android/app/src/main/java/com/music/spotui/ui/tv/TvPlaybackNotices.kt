@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import com.music.spotui.extensions.ExtensionEvent
 import com.music.spotui.extensions.ExtensionEvents
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.update.AppNotice
 
 /** Tells the listener on the TV why a song does not play, as the phone's shell does. */
@@ -29,8 +30,9 @@ internal fun TvPlaybackNotices() {
  * TV gets its extensions and their sign-ins from the phone.
  */
 internal fun tvNotice(event: ExtensionEvent): String? = when (event) {
-    ExtensionEvent.PlaybackUnavailable, ExtensionEvent.NoSourceOnDevice, ExtensionEvent.NoSource ->
-        Lang.t("Couldn't play this track")
+    is ExtensionEvent.PlaybackUnavailable -> event.reason.ifEmpty { Lang.t("Couldn't play this track") }
+    ExtensionEvent.NoSourceOnDevice, ExtensionEvent.NoSource -> Lang.t("Couldn't play this track")
+    ExtensionEvent.SignedOut -> Lang.t(SpotifyAgain.SIGNED_OUT)
     is ExtensionEvent.PlaybackSignInPrompt -> Lang.format("{} needs you to sign in", event.extensionName)
     is ExtensionEvent.MoreAccountsSuggested -> Lang.format("{} hit its limit", event.extensionName)
     is ExtensionEvent.SignInNeeded, is ExtensionEvent.DirectRateLimited -> null

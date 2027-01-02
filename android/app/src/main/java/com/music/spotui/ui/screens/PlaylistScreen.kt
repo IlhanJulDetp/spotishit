@@ -85,6 +85,8 @@ import com.music.spotui.ui.components.SeenCovers
 import com.music.spotui.ui.components.rememberDownloadedTrackIds
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIdsState
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.behindGlass
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.viewmodel.PlayerViewModel
@@ -179,7 +181,7 @@ fun PlaylistScreen(navController: NavController, playlistId: String, playlistNam
 
 /** The page of a playlist whose songs are there. */
 @Composable
-private fun PlaylistPage(
+internal fun PlaylistPage(
     navController: NavController,
     model: PlaylistViewModel,
     player: PlayerViewModel,
@@ -205,11 +207,10 @@ private fun PlaylistPage(
         playlist.rows.everyRow && songs.isNotEmpty() && songs.all { savedIds?.contains(it.id) == true }
     }
     val marks = remember(savedIds, offlineUnavailable, adders, hidden) { SongMarks(savedIds, offlineUnavailable, adders, hidden) }
-    // A current track is one of this playlist's tracks that is also playing. Only the play controls
-    // read it, so the page itself does not run again when playback starts or pauses.
+    // Only the play controls read it, so the page itself does not run again when playback starts or pauses.
     val playing = remember(songs) {
         derivedStateOf {
-            songs.any { PlaybackTransitionGuard.isCurrent(it, model.currentSongId.value) } && model.currentSongPlayingState.value
+            model.currentSongPlayingState.value && model.playsFrom(songs)
         }
     }
 
@@ -261,7 +262,7 @@ private fun PlaylistPage(
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
             state = listState,
             contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
         ) {
@@ -289,6 +290,9 @@ private fun PlaylistPage(
             if (list.songs.isEmpty() && query.value.isNotBlank()) noMatches(query.value, key = "no-playlist-results")
             items(count = list.songs.size, key = { index -> list.keys[index] }) { index ->
                 PlaylistSongRow(index, list, playlist, marks, selection, model, actions, menus)
+            }
+            if (immersive && playlist.details.time.isNotBlank() && query.value.isBlank()) {
+                item(key = "description") { PlaylistDescriptionBelow(playlist, actions) }
             }
             if (endShown) {
                 playlistEnd(

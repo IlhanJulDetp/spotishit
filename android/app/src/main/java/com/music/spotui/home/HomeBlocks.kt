@@ -76,6 +76,9 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.ui.DateText
 import com.music.spotui.ui.components.CardText
 import com.music.spotui.ui.components.tallestText
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ShelfHeading
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.nowplaying.NowPlayingPane
 import com.music.spotui.ui.components.redrawnAlone
 import com.music.spotui.vibes.PageStyles
@@ -99,6 +102,7 @@ import java.time.temporal.ChronoUnit
 /** A row title on Home with an optional action on the right ("See all"). */
 @Composable
 internal fun HomeBlockTitle(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    if (immersive) return ShelfHeading(Lang.t(title), Modifier.padding(top = 16.dp), onOpen = onAction)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 8.dp),
@@ -142,7 +146,7 @@ internal fun NewReleasesRow(navController: NavController, albums: List<AlbumsMod
     val width = homeCard().width - 14.dp
     val lineHeight = tallestText(shown, width) { listOf(CardText(releaseLine(it), 12f, 15f)) }
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = homeEdge),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         flingBehavior = com.music.spotui.vibes.rememberStageFling(),
     ) {
@@ -178,7 +182,7 @@ internal fun ReleaseTile(album: AlbumsModel, width: Dp, lineHeight: Dp = 0.dp, o
         Text(
             Lang.name(album.name),
             color = ZiroTextPrimary,
-            fontSize = 13.sp,
+            fontSize = homeCard().title.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -244,7 +248,7 @@ internal fun NowPlayingCard(navController: NavController) {
     val clock = rememberSyncedProgressClock(playing = playing, songId = songId)
     Column(
         modifier = Modifier
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = if (immersive) Gutter else 12.dp, vertical = 6.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(GridBackground.copy(alpha = 0.92f))

@@ -54,7 +54,8 @@ private val TEXT_END = 20.8.dp
 
 /**
  * A song on an artist's page. [place] is its number in the list, or null in a list without numbers,
- * and [line] what stands under its title: how often it was played, or who sings it.
+ * and [line] what stands under its title: how often it was played, or who sings it. [onQueue] is what a swipe
+ * does, which a list that scrolls sideways has no room for.
  */
 @Composable
 internal fun ArtistSongRow(
@@ -65,14 +66,15 @@ internal fun ArtistSongRow(
     playing: Boolean,
     unavailable: Boolean,
     onPlay: () -> Unit,
-    onQueue: () -> Unit,
+    onQueue: (() -> Unit)?,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = SongRowHeight,
     end: Dp = 8.dp,
 ) {
+    val swiped: @Composable (@Composable () -> Unit) -> Unit = { row -> if (onQueue == null) row() else SongSwipeRow(onQueue) { row() } }
     Box(modifier) {
-        SongSwipeRow(onQueue) {
+        swiped {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -86,7 +88,7 @@ internal fun ArtistSongRow(
                         onLongClick = onMenu,
                         onClick = onPlay,
                     )
-                    .padding(start = 16.dp, end = end),
+                    .padding(start = PageGap, end = end),
             ) {
                 NativePrefetch.row(song)
                 if (place != null) {

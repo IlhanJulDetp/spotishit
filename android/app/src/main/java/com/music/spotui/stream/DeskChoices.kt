@@ -63,7 +63,9 @@ internal object DeskChoices {
             val address = address(list) ?: continue
             if (SpeedsAndEffects.speedScope(context, null, list) == 1) lists.put(address, numbers(heard(context, null, list)))
         }
-        return effects.put("songs", songs).put("lists", lists)
+        // Whether the choices of songs and lists rest, so that a computer does not take their absence for a deletion.
+        val rest = SpeedsAndEffects.allSongs(context) && !SoundFx.prefs(context).getBoolean(SpeedsAndEffects.OWN_FIRST, false)
+        return effects.put("songs", songs).put("lists", lists).put("rest", rest)
     }
 
     private fun heard(context: Context, track: String?, list: String?): FloatArray {
@@ -72,10 +74,11 @@ internal object DeskChoices {
     }
 
     /** The address of a list by the name it has in this phone's settings, or null for a list that only the phone has. */
-    private fun address(list: String): String? = when {
-        list == LIKED -> "spotify:$LIKED"
-        list.startsWith(PLAYLIST) && CATALOG_ID.matches(list.removePrefix(PLAYLIST)) -> "spotify:$list"
-        else -> null
+    fun address(list: String?): String? = "spotify:$list".takeIf { nameOf(it) != null }
+
+    /** The name that the list with this [address] has in this phone's settings, or null for anything else. */
+    fun nameOf(address: String): String? = address.removePrefix("spotify:").takeIf {
+        it != address && (it == LIKED || it.startsWith(PLAYLIST) && CATALOG_ID.matches(it.removePrefix(PLAYLIST)))
     }
 
     private fun numbers(values: FloatArray) = JSONArray().apply { values.forEach { put(number(it)) } }

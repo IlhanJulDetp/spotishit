@@ -158,7 +158,7 @@ private fun HeroContent(
                 )
                 Text(
                     text = listOfNotNull(
-                        categoryOf(listing),
+                        categoryOf(listing).takeIf { betterThanHigh(listing) == null },
                         Lang.t("Reviewed by Obelisk Bots")
                             .takeIf { listing.publisherKind == ExtensionPublisherKind.Community },
                     ).joinToString(" · "),
@@ -174,7 +174,7 @@ private fun HeroContent(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (listing.lossless) LosslessBadge()
+            betterThanHigh(listing)?.let { LosslessBadge(quality = it) }
             // The publisher's name is already under the title, so the row names only the
             // kind of publisher.
             when (listing.publisherKind) {

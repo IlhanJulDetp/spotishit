@@ -778,6 +778,68 @@ class RoomLifecycleAndSyncTest {
         scope.cancel()
     }
 
+    @Test
+    fun `a short jump of the host is a jump here and a small correction is not`() = runBlocking {
+        var now = 1_000_000L
+        val server = InMemoryRoomServer { now }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val hostPlayer = SimPlayback({ now })
+        val guestPlayer = SimPlayback({ now }, startLatencyMs = 180L, seekLatencyMs = 70L)
+
+        val hostRoom = Room("ws://127.0.0.1:18250/ws", scope, noopHooks(), MemoryStorage(), { server.newTransport() }, nowMs = { now })
+        var guestCtrl: RoomGuest? = null
+        val guestRoom = Room(
+            "ws://127.0.0.1:18250/ws",
+            scope,
+            object : RoomHooks by noopHooks() {
+                override fun onPlaybackBroadcast(action: String) { guestCtrl?.onPlaybackBroadcast(action) }
+            },
+            MemoryStorage(),
+            { server.newTransport() },
+            nowMs = { now },
+        )
+
+        val track = TrackInfo("spotify:track:4cOdK2wGLETKBW3PvgPWqT", "Song", "Artist", duration = 200_000L)
+        hostPlayer.loadLocal(track, emptyList(), posMs = 10_000L, isPlaying = true)
+        assertEquals("", hostRoom.create("Anna", openDoor = true))
+        val hostCtrl = RoomHost(hostRoom, hostPlayer, scope, nowMs = { now })
+        hostCtrl.start()
+        hostCtrl.step()
+
+        assertEquals("", guestRoom.join("K7QM2XWP", "Bo"))
+        delay(20)
+        guestCtrl = RoomGuest(guestRoom, guestPlayer, RoomTrackResolver { it }, scope, nowMs = { now })
+        guestCtrl.start()
+
+        fun apart() = abs(guestPlayer.currentHeardPositionMs() - hostPlayer.currentHeardPositionMs())
+        suspend fun run(seconds: Int) = repeat(seconds) {
+            now += 1_000L
+            hostCtrl.step()
+            guestCtrl.step()
+        }
+
+        run(10)
+        assertTrue("The guest begins ${apart()} ms from the host", apart() <= 50L)
+
+        guestPlayer.seekCalls.clear()
+        hostPlayer.forcePosition(hostPlayer.currentHeardPositionMs() - 500L)
+        run(4)
+        assertTrue("A short jump of the host is followed by a jump", guestPlayer.seekCalls.isNotEmpty())
+        assertTrue("The guest is ${apart()} ms from the host", apart() <= 50L)
+
+        run(10)
+        guestPlayer.seekCalls.clear()
+        hostPlayer.forcePosition(hostPlayer.currentHeardPositionMs() - 100L)
+        run(15)
+        assertTrue("A small correction is made up by the speed", guestPlayer.seekCalls.isEmpty())
+        assertTrue("The guest is ${apart()} ms from the host", apart() <= 50L)
+
+        hostCtrl.stop()
+        guestCtrl.stop()
+        hostRoom.leave(endForAll = true)
+        scope.cancel()
+    }
+
     /** The look of every second can come while the server has not answered yet. */
     @Test
     fun `a new song is told once also when the server answers late`() = runBlocking {

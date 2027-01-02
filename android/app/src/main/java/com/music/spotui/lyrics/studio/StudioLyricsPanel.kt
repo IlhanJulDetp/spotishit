@@ -447,6 +447,8 @@ internal fun StudioLyricsPanel(
     highlight: Color = Color.White,
     onLineMenu: ((StudioLine) -> Unit)? = null,
     clearBottom: () -> Float = { 0f },
+    /** The height at the bottom, in pixels, above which the line being sung has its place. */
+    coveredNext: () -> Float = { 0f },
 ) {
     val panelPlaying = isPlaying && active
     val isSynced = remember(lines) { lines.any { it.timeMs > 0L } }
@@ -504,15 +506,18 @@ internal fun StudioLyricsPanel(
     // Where the line being sung rests, as a fraction of the list height; 0 is just under the top.
     val anchor = if (!isSynced) 0f else if (centerFocus) 0.5f else FOCUS_ANCHORS[config.position.coerceIn(0, FOCUS_ANCHORS.lastIndex)]
     val anchored = anchor > 0f
+    // Where controls lie over the lower part of the list, the line rests in the middle of what is left.
+    val rest = if (viewportHeight == 0) anchor else anchor * (1f - (coveredNext() / viewportHeight).coerceIn(0f, 0.8f))
     val focusOffset: (Int) -> Int = { size ->
         if (!anchored) 0 else {
             val info = listState.layoutInfo
-            (info.viewportStartOffset + (info.viewportEndOffset - info.viewportStartOffset) * anchor - size / 2f).roundToInt()
+            (info.viewportStartOffset + (info.viewportEndOffset - info.viewportStartOffset) * rest - size / 2f).roundToInt()
         }
     }
-    LaunchedEffect(focusLine, browsing, touching, active, lines, anchor) {
+    LaunchedEffect(focusLine, browsing, touching, active, lines, rest) {
         if (active && isSynced && !browsing && !touching && focusLine >= 0 && focusLine in lines.indices) {
-            snapshotFlow { listState.layoutInfo }.first { it.viewportSize.height > 0 && (!anchored || it.beforeContentPadding > 0) }
+            // Without the room below the last line, the lines at the end cannot come up to their place.
+            snapshotFlow { listState.layoutInfo }.first { it.viewportSize.height > 0 && it.afterContentPadding > 0 }
             val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusLine }
             when {
                 !placed || !config.smooth -> {

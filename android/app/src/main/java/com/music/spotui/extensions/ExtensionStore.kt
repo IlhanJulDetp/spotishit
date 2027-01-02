@@ -210,9 +210,9 @@ data class ExtensionListing(
     val origin: String? = null,
     val category: String? = null,
     /**
-     * True when the extension returns lossless audio (FLAC, ALAC or WAV): declared by its
-     * manifest or catalog entry, or known for the built-in lossless sources. The quality setting
-     * and the store's Lossless filter use it.
+     * True when the extension returns lossless audio (FLAC, ALAC or WAV): one of the sources the
+     * app knows, or one whose audio was verified ([VerifiedQuality]). The store's Lossless filter
+     * uses it.
      */
     val lossless: Boolean = false,
     /**
@@ -235,6 +235,8 @@ data class ExtensionListing(
      * [setupNeeded] to decide what needs the listener's attention ([ExtensionIssues]).
      */
     val needsAction: Boolean = false,
+    /** True for an installed extension that has failed at nearly every song for days. */
+    val keepsFailing: Boolean = false,
 )
 
 /** What an extension adds, shown as chips and as rows on the detail page. */

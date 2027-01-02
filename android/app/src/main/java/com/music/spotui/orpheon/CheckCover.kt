@@ -28,11 +28,20 @@ import com.music.spotui.stream.Lang
 
 /**
  * Covers a verification page while the page itself shows nothing: with a spinner while the check
- * runs, and with what happened and another try when it failed. A check page draws only its widget,
+ * runs, and with what happened and what can be done about it when it failed: another try, a newer
+ * browser component, which decides whether a check passes at all, or going without the extension. A check page draws only its widget,
  * and the widget draws nothing unless it waits for the listener.
  */
 @SuppressLint("ViewConstructor")
-internal class CheckCover(context: Context, background: Int, onRetry: () -> Unit) : FrameLayout(context) {
+internal class CheckCover(
+    context: Context,
+    background: Int,
+    onRetry: () -> Unit,
+    /** Opens the store's page of the browser component that runs the check, or null without a store. */
+    onUpdateBrowser: (() -> Unit)?,
+    /** Turns the extension off, so that songs come from the others. */
+    onTurnOff: () -> Unit,
+) : FrameLayout(context) {
     private val spinner = ProgressBar(context).apply {
         isIndeterminate = true
         indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
@@ -43,18 +52,9 @@ internal class CheckCover(context: Context, background: Int, onRetry: () -> Unit
         gravity = Gravity.CENTER_HORIZONTAL
         addView(text(17f, Color.WHITE).apply { text = Lang.t("Browser check didn't finish"); typeface = Typeface.DEFAULT_BOLD })
         addView(code, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(6) })
-        addView(
-            text(15f, Color.BLACK).apply {
-                text = Lang.t("Try again")
-                typeface = Typeface.DEFAULT_BOLD
-                minHeight = dp(48)
-                setPadding(dp(28), 0, dp(28), 0)
-                this.background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(24).toFloat() }
-                isFocusable = true
-                setOnClickListener { onRetry() }
-            },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(20) },
-        )
+        addView(pill("Try again", Color.WHITE, Color.BLACK, onRetry), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(20) })
+        onUpdateBrowser?.let { addView(pill("Update WebView", OTHER_COLOR, Color.WHITE, it), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(12) }) }
+        addView(pill("Turn off this extension", OTHER_COLOR, Color.WHITE, onTurnOff), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(12) })
     }
 
     init {
@@ -85,6 +85,16 @@ internal class CheckCover(context: Context, background: Int, onRetry: () -> Unit
         visibility = View.GONE
     }
 
+    private fun pill(label: String, fill: Int, ink: Int, onClick: () -> Unit) = text(15f, ink).apply {
+        text = Lang.t(label)
+        typeface = Typeface.DEFAULT_BOLD
+        minHeight = dp(48)
+        setPadding(dp(28), 0, dp(28), 0)
+        background = GradientDrawable().apply { setColor(fill); cornerRadius = dp(24).toFloat() }
+        isFocusable = true
+        setOnClickListener { onClick() }
+    }
+
     private fun text(size: Float, color: Int) = TextView(context).apply {
         setTextColor(color)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
@@ -95,6 +105,7 @@ internal class CheckCover(context: Context, background: Int, onRetry: () -> Unit
 
     companion object {
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        private val OTHER_COLOR = Color.parseColor("#2EFFFFFF")
 
         /** Tells whether a page shows anything: a text, or an element of a visible size. */
         const val SHOWS_SOMETHING_JS = """

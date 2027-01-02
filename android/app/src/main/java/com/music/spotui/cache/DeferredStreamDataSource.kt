@@ -56,7 +56,13 @@ class DeferredStreamDataSource(
      * nothing, or a stream that differs from the cached copy. The player treats this as a
      * failure of that source and continues the song from the next one.
      */
-    class SourceUnavailableException(message: String) : IOException(message)
+    open class SourceUnavailableException(message: String) : IOException(message)
+
+    /**
+     * The cached beginning belongs to another file than the one the provider has now, for example in
+     * another format. The provider can play the song, but not from behind that beginning.
+     */
+    class OutdatedCopyException(message: String) : SourceUnavailableException(message)
 
     /**
      * The rest of the song: the source that reads it, opened with [url] or, when that is empty,
@@ -98,7 +104,7 @@ class DeferredStreamDataSource(
             runCatching { resolved.customDataSource.close() }
             runCatching { resolved.onClose?.invoke() }
             onLengthMismatch()
-            throw SourceUnavailableException("Stream for $label no longer matches the cached copy")
+            throw OutdatedCopyException("Stream for $label no longer matches the cached copy")
         }
         Log.i(
             TAG,
@@ -264,6 +270,11 @@ class DeferredStreamDataSource(
         @JvmStatic
         fun isSourceUnavailable(error: Throwable?): Boolean =
             generateSequence(error) { it.cause }.take(12).any { it is SourceUnavailableException }
+
+        /** True when [error] or one of its causes is an [OutdatedCopyException]. */
+        fun isOutdatedCopy(error: Throwable?): Boolean =
+            generateSequence(error) { it.cause }.take(12).any { it is OutdatedCopyException }
+
         const val USER_AGENT = "Spotishit/${com.music.spotui.BuildConfig.VERSION_NAME}"
 
         /** Brief delay before starting lookahead so the cached intro gets first CPU/IO priority. */

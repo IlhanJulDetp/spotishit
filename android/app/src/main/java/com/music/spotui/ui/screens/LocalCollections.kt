@@ -39,6 +39,8 @@ import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.library.FindText
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.immersive.ImmersiveListHead
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
@@ -73,7 +75,7 @@ private val COLLECTION_GRADIENT = 206.dp
  * gradient from the top of the screen into the page background, the title and [countText] under
  * the back control's row, the [controls] row and the tool chips. The title fades out on its way to
  * the top bar through [collapse]. The header folds away while the find field above it is in use.
- * [details] stand between the count and the controls.
+ * [details] stand between the count and the controls. The Immersive structure shows the [cover], where there is one.
  */
 @Composable
 internal fun CollectionHeader(
@@ -85,6 +87,7 @@ internal fun CollectionHeader(
     toolScroll: ScrollState,
     onCountClick: (() -> Unit)? = null,
     details: (@Composable () -> Unit)? = null,
+    cover: (@Composable (Modifier) -> Unit)? = null,
     controls: @Composable () -> Unit,
 ) {
     val background = pageBackground()
@@ -98,7 +101,8 @@ internal fun CollectionHeader(
             .then(if (folded) Modifier.height(0.dp).clipToBounds() else Modifier)
             .collapseHeader(collapse),
     ) {
-        Column(
+        if (immersive) ImmersiveListHead(title, collapse, look.palette, cover, facts = countText, onFacts = onCountClick, details = details, controls = controls)
+        else Column(
             Modifier
                 .fillMaxWidth()
                 .drawWithCache {
@@ -296,7 +300,7 @@ internal fun byExtension(entries: List<LocalEntry>, filter: String?): List<Local
 }
 
 /**
- * Plays a list kept on the phone. A current song that is playing pauses and a paused one resumes;
+ * Plays a list kept on the phone. While the music comes from [list], it pauses or goes on;
  * otherwise [songs] become the queue and playback starts at the first song, or at a random playable
  * one while shuffle is on, with [list] as the playing context.
  */
@@ -306,7 +310,7 @@ internal fun playOrToggleCollection(
     list: PhoneList,
     context: Context,
 ) {
-    val current = songs.any { it.id == playerViewModel.currentSongId.value }
+    val current = playerViewModel.playsFrom(songs, list)
     val playing = playerViewModel.currentSongPlayingState.value
     when {
         current && playing -> SongPlayer.pauseByListener()

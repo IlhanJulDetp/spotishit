@@ -73,6 +73,12 @@ import com.music.spotui.ui.screens.QueueHeader
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.vibes.ChoiceTile
 import com.music.spotui.vibes.Design
+import com.music.spotui.vibes.ModeButtons
+import com.music.spotui.vibes.PageStyle
+import com.music.spotui.vibes.PageStyles
+import com.music.spotui.vibes.PlayerLook
+import com.music.spotui.vibes.VibeSettings
+import com.music.spotui.vibes.Vibes
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.junit.After
@@ -118,6 +124,8 @@ class PagesFitTest {
     @After
     fun reset() {
         nowPlaying.edit().clear().commit()
+        PageStyles.save(app, PageStyle())
+        Vibes.edit(app) { VibeSettings() }
         bottomBar.edit().clear().commit()
         Looks.prefs(app).edit().clear().commit()
         LookUi.init(app)
@@ -146,6 +154,65 @@ class PagesFitTest {
         // Customize can leave out the row with the devices; the queue keeps its button.
         nowPlaying.edit().putString("hidden", """["share"]""").commit()
         assertEquals(emptyList<String>(), notReached(PhoneWindow(300, 520, buttons = 48), all - "Device" - "Share"))
+    }
+
+    /** On a phone on its side no control waits below the edge, also with the lyrics line and what plays the song in sight. */
+    @Test
+    fun aPhoneOnItsSideShowsEveryControlAtOnce() {
+        SongPlayer.currentSource = "JioSaavn"
+        SongPlayer.currentQuality = "Hi-Res Lossless"
+        output.value = "Television in the living room of my house"
+        nowPlaying.edit().putString("shown", """["lyricline"]""").commit()
+        val all = listOf("Add", "Previous", "Play", "Next", "Device", "Song meaning", "Share", "Queue")
+        val windows = listOf(PhoneWindow(780, 360, cutout = 40), PhoneWindow(780, 360, 1.3f, cutout = 40), PhoneWindow(914, 411, 1.3f, cutout = 48))
+        assertEquals("", windows.flatMap { window -> show(window) { window.faults(controls().filter { it.name in all }, all) }.map { "$window: $it" } }.joinToString("\n"))
+    }
+
+    /** The looks of Now Playing with a cover from edge to edge, symbols in the lowest row and a volume slider. */
+    @Test
+    fun everyLookOfNowPlayingReachesItsControls() {
+        SongPlayer.currentSource = "JioSaavn"
+        SongPlayer.currentQuality = "Hi-Res Lossless"
+        output.value = "Television in the living room of my house"
+        val windows = listOf(
+            PhoneWindow(300, 520, 2f, buttons = 48), PhoneWindow(360, 640, 1.3f, buttons = 48), PhoneWindow(411, 890),
+            PhoneWindow(360, 400, 2f), PhoneWindow(780, 360, cutout = 40), PhoneWindow(700, 840),
+        )
+        val faults = PlayerLook.ALL.flatMap { look ->
+            look.apply(app)
+            val all = listOf("Add", "Previous", "Play", "Next", "Queue", "More options") +
+                (if (look.page.iconRow) "Playing on ${output.value}" else "Device") +
+                if (look.page.modes == ModeButtons.OFF) emptyList() else listOf("Spotify shuffle options", "Repeat off")
+            windows.flatMap { window -> notReached(window, all).map { "${look.name}, $window: $it" } }
+        }
+        assertEquals("", faults.joinToString("\n"))
+    }
+
+    /** The lyrics and the queue inside Now Playing stand between the title and controls that can all be used. */
+    @Test
+    fun aPanelLeavesTheTitleAndTheControls() {
+        PlayerLook.IMMERSIVE.apply(app)
+        output.value = "Kitchen"
+        val windows = listOf(
+            PhoneWindow(320, 568, status = 0, buttons = 48), PhoneWindow(360, 640, 1.3f, status = 0, buttons = 48), PhoneWindow(411, 890, status = 0), PhoneWindow(780, 360, status = 0, cutout = 40),
+            PhoneWindow(700, 840, status = 0), PhoneWindow(1100, 880, status = 0), PhoneWindow(1280, 800, status = 0), PhoneWindow(411, 890, status = 0, rightToLeft = true),
+        )
+        val faults = windows.flatMap { window ->
+            listOf("Lyrics", "Queue").flatMap { panel ->
+                show(window) {
+                    press(panel)
+                    settle()
+                    val all = listOf("Close", "Add", "More options", "Previous", "Play", "Next", "Lyrics", "Queue")
+                    val inside = if (panel == "Queue") listOf("Search the queue", "Edit") else emptyList()
+                    val open = window.faults(controls().filter { it.name in all + inside }, all + inside)
+                    press(panel)
+                    settle()
+                    // Closed again, the page is as it was.
+                    open + inside.filter { name -> controls().any { it.name == name } }.map { "$it is still there" }
+                }.map { "$window, $panel: $it" }
+            }
+        }
+        assertEquals("", faults.joinToString("\n"))
     }
 
     @Test

@@ -139,30 +139,44 @@ class ProviderOrderingStore(
     }
 
     /**
-     * The tier whose order applies at [qualityTier]. The listener arranges one order for playing
-     * compressed audio, that of High; Data saver asks the same sources for their small version.
+     * Whether the sources of [capability] at [qualityTier] are asked just as the listener arranged them. It is
+     * so once the listener placed one without lossless audio before a lossless one; until then the lossless
+     * sources of a lossless tier are asked first.
      */
-    private fun orderTier(capability: ProviderCapability, qualityTier: String?): String? =
-        if (capability == ProviderCapability.STREAM && qualityTier == PluginContract.Quality.DATA_SAVER) {
-            PluginContract.Quality.HIGH
-        } else {
-            qualityTier
-        }
+    fun isMixed(capability: ProviderCapability, qualityTier: String? = null): Boolean = synchronized(lock) {
+        !storage.getOrder(mixedKey(capability, orderTier(capability, qualityTier))).isNullOrEmpty()
+    }
+
+    /**
+     * The tier whose order applies at [qualityTier]. The listener arranges one order for playing
+     * compressed audio, that of High; Data saver asks the same sources for their small version. The
+     * sources with Dolby Atmos are asked in the order of Lossless.
+     */
+    private fun orderTier(capability: ProviderCapability, qualityTier: String?): String? = when {
+        capability != ProviderCapability.STREAM -> qualityTier
+        qualityTier == PluginContract.Quality.DATA_SAVER -> PluginContract.Quality.HIGH
+        qualityTier == PluginContract.Quality.ATMOS -> PluginContract.Quality.LOSSLESS
+        else -> qualityTier
+    }
 
     /**
      * Saves the sources asked at [qualityTier] for [capability] ([order]) together with the
-     * installed sources the listener keeps out of it ([leftOut]), as one change.
+     * installed sources the listener keeps out of it ([leftOut]), as one change. [mixed] says whether
+     * they are asked just in this order ([isMixed]); null leaves that as it is.
      */
     fun setLineup(
         capability: ProviderCapability,
         order: List<String>,
         leftOut: Collection<String>,
         qualityTier: String? = null,
+        mixed: Boolean? = null,
     ) {
         synchronized(lock) {
             val kept = order.distinct()
             storage.setOrder(storageKey(capability, qualityTier), kept)
             storage.setOrder(leftOutKey(capability, qualityTier), leftOut.distinct().filter { it !in kept })
+            val key = mixedKey(capability, qualityTier)
+            if (mixed == true) storage.setOrder(key, listOf("mixed")) else if (mixed == false) storage.clearOrder(key)
         }
     }
 
@@ -171,6 +185,7 @@ class ProviderOrderingStore(
         synchronized(lock) {
             storage.clearOrder(storageKey(capability, qualityTier))
             storage.clearOrder(leftOutKey(capability, qualityTier))
+            storage.clearOrder(mixedKey(capability, qualityTier))
         }
     }
 
@@ -205,6 +220,9 @@ class ProviderOrderingStore(
 
     private fun leftOutKey(capability: ProviderCapability, qualityTier: String?): String =
         storageKey(capability, qualityTier) + "_left_out"
+
+    private fun mixedKey(capability: ProviderCapability, qualityTier: String?): String =
+        storageKey(capability, qualityTier) + "_mixed"
 
     private fun storageKey(capability: ProviderCapability, qualityTier: String?): String =
         if (qualityTier.isNullOrBlank()) {

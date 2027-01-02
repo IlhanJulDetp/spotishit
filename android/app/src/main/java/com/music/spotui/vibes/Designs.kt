@@ -149,6 +149,28 @@ internal class Design(
                     ),
                 ),
                 Design(
+                    name = "Immersive",
+                    colours = "000000 0C0C0E 1C1C1E 2C2C2E FFFFFF A0A0A6 FF5470 38383A FF9AAB C7C7CC",
+                    glow = HomeGlow.DARK,
+                    bars = "Liquid Glass",
+                    seek = "Bold",
+                    fonts = FontChoice("figtree"),
+                    vibes = quiet().copy(
+                        button = PlayerLook.IMMERSIVE.button,
+                        likeEffect = LikeEffect.STARS,
+                        chips = ChipStyle.GLASS,
+                    ),
+                    pages = PlayerLook.IMMERSIVE.page.copy(
+                        homeCards = CardSize.LARGE,
+                        rows = LibraryRows.LARGE,
+                        libraryTitle = LibraryTitle.LARGE,
+                        libraryBackdrop = LibraryBackdrop.PLAIN,
+                        structure = AppStructure.IMMERSIVE,
+                    ),
+                ) {
+                    set(Looks.MINI_COLOUR, Looks.SONG_SOFT.toFloat())
+                },
+                Design(
                     name = "Pitch Black",
                     colours = "000000 0A0A0B 141416 1E1E21 FFFFFF 9A9AA0 FFFFFF 2A2A2E FF4D6A B4B4BA",
                     glow = HomeGlow.DARK,

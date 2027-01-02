@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.RowScope;
 import androidx.compose.foundation.shape.RoundedCornerShape;
 import androidx.compose.foundation.shape.RoundedCornerShapeKt;
 import androidx.compose.runtime.MutableFloatState;
+import androidx.compose.runtime.MutableIntState;
 import androidx.compose.runtime.PrimitiveSnapshotStateKt;
+import androidx.compose.runtime.SnapshotIntStateKt;
 import androidx.compose.ui.Modifier;
 import androidx.compose.ui.draw.DrawModifierKt;
 import androidx.compose.ui.graphics.AndroidCanvas_androidKt;
@@ -47,6 +49,8 @@ import com.music.spotui.NewerAndroid;
 import com.music.spotui.lyrics.SpicyPerformance;
 import com.music.spotui.play.SearchOverlay;
 import com.music.spotui.ui.components.ComposeDraw;
+import com.music.spotui.ui.immersive.ImmersiveKt;
+import com.music.spotui.ui.navigation.PageSides;
 import com.music.spotui.ui.navigation.Routes;
 import com.music.spotui.ui.nowplaying.NowPlayingPane;
 import java.lang.ref.WeakReference;
@@ -107,6 +111,8 @@ public final class LookUi {
     private static float pageY;
     private static float navX;
     private static float navY;
+    private static float orbX;
+    private static float orbY;
     private static float miniX;
     private static float miniY;
     private static volatile WeakReference<LayoutCoordinates> miniPlace;
@@ -122,6 +128,9 @@ public final class LookUi {
 
     static boolean backdropLive;
     private static volatile boolean chromeVisible = true;
+
+    /** Read where the page is drawn: a new value has it drawn again. */
+    private static final MutableIntState PAGE_DRAWN = SnapshotIntStateKt.mutableIntStateOf(0);
 
     // The part of the page behind the bars, blurred once for all of them; see ensureBlurredBand.
     private static RenderNode blurSource;
@@ -155,6 +164,12 @@ public final class LookUi {
     private static final Map<Float, RoundedCornerShape> SHAPES = new HashMap<>();
 
     private static final Map<Shape, Float> RADII = new WeakHashMap<>();
+
+    /** The highest mini player in dp whose ends are half circles, and the corners of a higher one. */
+    private static final float TALLEST_PILL = 84;
+    private static final float TALL_PILL_CORNER = 26;
+
+    private static final Shape PILL = ComposeDraw.roundedCorners(LookUi::pillCorner);
 
     static {
         EDGE.setStyle(Paint.Style.STROKE);
@@ -192,11 +207,22 @@ public final class LookUi {
         LookGlass.clearCache();
     }
 
-    /** Reports whether the bottom bar chrome is shown; hides release glass RenderNodes at once. */
+    /**
+     * Reports whether the bars are shown. The nodes of their glass are released once they are not:
+     * by the page when it is drawn the next time, because until then it is on screen as one of them.
+     */
     public static void chromeVisible(boolean visible) {
         if (chromeVisible == visible) return;
         chromeVisible = visible;
-        if (!visible) releaseBackdropNodes();
+        if (visible) return;
+        backdropLive = false;
+        PAGE_DRAWN.setIntValue(PAGE_DRAWN.getIntValue() + 1);
+    }
+
+    /** Reports that the bars have left the window. */
+    public static void chromeGone() {
+        chromeVisible = false;
+        releaseBackdropNodes();
     }
 
     /** There are nodes from Android 12 on only; see {@link #backdrop()}. */
@@ -435,6 +461,39 @@ public final class LookUi {
         return own == 0 ? color : packed(own);
     }
 
+    /** How the look marks the open tab: one of the values of {@link Looks#NAV_INDICATOR}. */
+    public static int navMark() {
+        Restyle.read();
+        return classic ? Looks.NONE : look.i(Looks.NAV_INDICATOR);
+    }
+
+    /** The colour of the mark of the open tab, packed as for Compose. */
+    public static long navMarkColor() {
+        Restyle.read();
+        boolean filled = isOnAccent() && look.i(Looks.NAV_COLOR) == Looks.ON_ACCENT_COLOR;
+        return packed(filled ? markerColor() : LookGlass.alpha(markerColor(), 0.18f));
+    }
+
+    /** Whether the mark of the open tab goes there at once. */
+    public static boolean navMarkJumps() {
+        Restyle.read();
+        return look.i(Looks.MOTION) == Looks.INSTANT_MOTION;
+    }
+
+    /** Whether the look draws the bars as outlines on the page's own background. */
+    public static boolean navOutlined() {
+        Restyle.read();
+        return !classic && look.i(Looks.NAV_MATERIAL) == Looks.OUTLINE;
+    }
+
+    /** The colour behind the tabs of the side panel, packed as for Compose. */
+    public static long sideColor() {
+        Restyle.read();
+        if (navOutlined()) return packed(role(BACKGROUND));
+        boolean tinted = !classic && look.i(Looks.NAV_MATERIAL) == Looks.TINTED;
+        return packed(tinted ? LookGlass.mix(role(SURFACE), role(ACCENT), 0.1f) : role(SURFACE));
+    }
+
     /** The colour of the other tabs, which no look changes so far. */
     public static long navOff(long color) {
         return color;
@@ -489,6 +548,46 @@ public final class LookUi {
         return lift > 0 ? ComposeDraw.bottomPadding(drawn, lift) : drawn;
     }
 
+    /** Draws the tabs of the Immersive structure in the bar's material, as a capsule of their own. */
+    public static Modifier tabsCapsule(Modifier modifier) {
+        Restyle.read();
+        Modifier placed = onPlaced(modifier, place -> {
+            long at = LayoutCoordinatesKt.positionInRoot(place);
+            navX = first(at);
+            navY = second(at);
+        });
+        return drawBehind(placed, scope -> drawCapsule(scope, NAV, navX, navY));
+    }
+
+    /** Draws the round Search beside {@link #tabsCapsule}. */
+    public static Modifier searchCapsule(Modifier modifier) {
+        Restyle.read();
+        Modifier placed = onPlaced(modifier, place -> {
+            long at = LayoutCoordinatesKt.positionInRoot(place);
+            orbX = first(at);
+            orbY = second(at);
+        });
+        return drawBehind(placed, scope -> drawCapsule(scope, ORB, orbX, orbY));
+    }
+
+    /** A classic look, which has no material for its bars, gets a plain surface. */
+    private static void drawCapsule(DrawScope s, LookGlass.Slot slot, float x, float y) {
+        try {
+            ensureTick();
+            if (tick != null) tick.getFloatValue();
+            int material = classic ? Looks.SOLID : look.i(Looks.NAV_MATERIAL);
+            prepare(x, y, material);
+            float height = ComposeDraw.height(s);
+            float round = classic ? 1f : Math.max(look.f(Looks.NAV_ROUND), 0.35f);
+            BOX.set(0, 0, ComposeDraw.width(s), height);
+            LookGlass.material(
+                    canvasOf(s), SCENE, slot, BOX, round * height / 2f, material, true, false,
+                    LookGlass.SHADOW_BELOW);
+        } catch (Throwable ignored) {
+            // The tabs stay usable without their background.
+        }
+    }
+
     private static void drawNav(DrawScope s) {
         try {
             if (tick != null) tick.getFloatValue();
@@ -538,9 +637,9 @@ public final class LookUi {
         return ComposeDraw.verticalGradient(stops);
     }
 
-    /** The colour of the strip below a docked bar that covers it, or null for the gradient. */
+    /** The colour of the strip below a docked bar that covers it, or null for the gradient. The Immersive bars always float. */
     private static Integer dockedColor() {
-        if (look.i(Looks.NAV_LAYOUT) != Looks.DOCKED) return null;
+        if (look.i(Looks.NAV_LAYOUT) != Looks.DOCKED || ImmersiveKt.getImmersive()) return null;
         return switch (look.i(Looks.NAV_MATERIAL)) {
             case Looks.OUTLINE -> role(BACKGROUND);
             case Looks.SOLID -> role(SURFACE);
@@ -681,7 +780,13 @@ public final class LookUi {
     @RequiresApi(31)
     private static void record(ContentDrawScope s) {
         Canvas canvas = canvasOf(s);
-        if (!chromeVisible || !canvas.isHardwareAccelerated()) {
+        PAGE_DRAWN.getIntValue();
+        if (!chromeVisible) {
+            s.drawContent();
+            releaseBackdropNodes();
+            return;
+        }
+        if (!canvas.isHardwareAccelerated()) {
             backdropLive = false;
             s.drawContent();
             return;
@@ -722,18 +827,24 @@ public final class LookUi {
         return overTabs ? LookGlass.SHADOW_NONE : LookGlass.SHADOW_ALL;
     }
 
+    /** The shape of the mini player. The Immersive bars float, so a docked one is a pill there. */
+    private static int miniForm() {
+        int shape = look.i(Looks.MINI_SHAPE);
+        return shape == Looks.DOCK && ImmersiveKt.getImmersive() ? Looks.PILL : shape;
+    }
+
     /** The gap beside the mini player in dp. */
     public static float miniSide(float v) {
         Restyle.read();
         if (classic) return v;
-        return look.i(Looks.MINI_SHAPE) == Looks.DOCK ? 0 : look.f(Looks.MINI_MARGIN);
+        return miniForm() == Looks.DOCK ? 0 : look.f(Looks.MINI_MARGIN);
     }
 
     /** The gap below the mini player in dp. */
     public static float miniBottom(float v) {
         Restyle.read();
         if (classic) return v;
-        if (look.i(Looks.MINI_SHAPE) == Looks.DOCK) return 0;
+        if (miniForm() == Looks.DOCK) return 0;
         return look.i(Looks.NAV_LAYOUT) == Looks.DOCKED ? v : Math.max(v, 10);
     }
 
@@ -747,18 +858,26 @@ public final class LookUi {
     public static float miniInset(float v) {
         Restyle.read();
         if (classic) return v;
-        return switch (look.i(Looks.MINI_SHAPE)) {
+        return switch (miniForm()) {
             case Looks.PILL -> Math.max(v, look.f(Looks.MINI_HEIGHT) * 0.2f);
             case Looks.DOCK -> Math.max(v, 12);
             default -> v;
         };
     }
 
+    /**
+     * The corners of a pill whose shorter side is [side] pixels. The mini player of the side panel is
+     * too high for half circles, which would cut off its cover.
+     */
+    private static float pillCorner(float side, float density) {
+        return side > TALLEST_PILL * density ? TALL_PILL_CORNER * density : side / 2f;
+    }
+
     public static Shape miniShape(Shape shape) {
         Restyle.read();
         if (classic) return shape;
-        return switch (look.i(Looks.MINI_SHAPE)) {
-            case Looks.PILL -> RoundedCornerShapeKt.RoundedCornerShape(50);
+        return switch (miniForm()) {
+            case Looks.PILL -> PILL;
             case Looks.DOCK -> RectangleShapeKt.getRectangleShape();
             default -> shape;
         };
@@ -770,8 +889,8 @@ public final class LookUi {
      */
     public static float miniCornerPx(float w, float h, float density) {
         if (classic) return Math.min(h / 2f, 10f * density);
-        return switch (look.i(Looks.MINI_SHAPE)) {
-            case Looks.PILL -> h / 2f;
+        return switch (miniForm()) {
+            case Looks.PILL -> pillCorner(Math.min(w, h), density);
             case Looks.DOCK -> 0;
             default -> Math.min(h / 2f, 10f * look.f(Looks.CORNERS) * density);
         };
@@ -804,7 +923,7 @@ public final class LookUi {
             float height = ComposeDraw.height(s);
             float radius = miniCornerPx(width, height, density);
             int material = look.i(Looks.MINI_MATERIAL);
-            boolean docked = look.i(Looks.MINI_SHAPE) == Looks.DOCK;
+            boolean docked = miniForm() == Looks.DOCK;
             prepare(miniX, miniY, material);
             BOX.set(0, 0, width, height);
             int shadow = miniShadow(miniOverTabs);
@@ -835,9 +954,11 @@ public final class LookUi {
 
     /**
      * The upper edge of the mini player in [window], or of the bottom bar while Now Playing is a
-     * pane beside it, which has the mini player's place.
+     * pane beside it, which has the mini player's place. Nothing lies below the pages, and the
+     * result is -1, while both are in the panel at the side.
      */
     private static int barsTop(View window) {
+        if (PageSides.startOf(window.getContext()) > 0) return -1;
         int bars = NowPlayingPane.barsBesidePane(window.getContext());
         return bars > 0 ? window.getHeight() - bars : miniTop();
     }

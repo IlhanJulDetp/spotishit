@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,6 +46,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,12 +59,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -84,6 +92,7 @@ import com.music.spotui.data.preferences.getRecentItems
 import com.music.spotui.data.preferences.isSongLiked
 import com.music.spotui.data.preferences.recentAlbum
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.home.homeEdge
 import com.music.spotui.local.LocalChips
 import com.music.spotui.local.LocalGroupRow
 import com.music.spotui.local.LocalGroupedCard
@@ -96,25 +105,39 @@ import com.music.spotui.play.LikeBus
 import com.music.spotui.play.SearchOverlay
 import com.music.spotui.podcast.EpisodePages
 import com.music.spotui.radio.RadioDirectory
+import com.music.spotui.recognize.Recognition
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.NativePrefetch
 import com.music.spotui.ui.components.BeatReactiveTrackTitle
 import com.music.spotui.ui.components.EpisodeListRow
+import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.SaveButton
 import com.music.spotui.ui.components.SaveSheet
+import com.music.spotui.ui.components.SheetKeyboardInset
 import com.music.spotui.ui.components.offlineUnavailableContent
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIds
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.CategoryTile
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.PageTitle
+import com.music.spotui.ui.immersive.RoundAction
+import com.music.spotui.ui.immersive.RoundButton
+import com.music.spotui.ui.immersive.Segments
+import com.music.spotui.ui.immersive.ShelfHeading
+import com.music.spotui.ui.immersive.coverColumns
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.navigation.bottomChromeInset
+import com.music.spotui.ui.navigation.browseRoute
 import com.music.spotui.ui.navigation.categoryRoute
 import com.music.spotui.ui.navigation.localAlbumRoute
 import com.music.spotui.ui.navigation.localArtistRoute
 import com.music.spotui.ui.navigation.localFolderRoute
 import com.music.spotui.ui.navigation.showRoute
+import com.music.spotui.ui.podcast.BrowsePages
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.PageGrey
@@ -126,6 +149,7 @@ import com.music.spotui.ui.viewmodel.SearchViewModel
 import com.music.spotui.ui.window.acrossPage
 import com.music.spotui.ui.window.columnsOnPage
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.windowLayout
 import com.music.spotui.update.CatalogUnavailable
 import com.music.spotui.update.RefreshCatalogOnConnectionChange
 
@@ -313,11 +337,13 @@ fun SumUpSearchScreen(
                                         explicit = item.explicit,
                                         durationMs = item.durationMs,
                                     )
-                                    NativePrefetch.row(song)
-                                    searchViewModel.startRadioFromSong(song)
-                                    searchViewModel.updateSongState(
-                                        song.coverUri, song.title, song.singer, true, song.id, 0, song.album)
-                                    SongPlayer.playChosen(song.url, context)
+                                    com.music.spotui.ui.components.SongTapAsk.handle(song) {
+                                        NativePrefetch.row(song)
+                                        searchViewModel.startRadioFromSong(song)
+                                        searchViewModel.updateSongState(
+                                            song.coverUri, song.title, song.singer, true, song.id, 0, song.album)
+                                        SongPlayer.playPicked(song.url, context)
+                                    }
                                 }
                                 "artist" -> navController.navigate(artistRoute(item.name, item.catalogId))
                                 "album" -> navController.navigate(albumRoute(item.name, item.singer, id = item.catalogId))
@@ -342,7 +368,7 @@ fun SumUpSearchScreen(
                         onRadio = { navController.navigate(com.music.spotui.ui.navigation.Routes.Radio.route) },
                         onPreviews = { navController.navigate(com.music.spotui.ui.navigation.Routes.Previews.route) },
                     ) { genre, title ->
-                        navController.navigate(categoryRoute(genre, title))
+                        navController.navigate(BrowsePages.OF_QUERY[genre]?.let { browseRoute(it, Lang.t(title)) } ?: categoryRoute(genre, title))
                     }
                 }
             }
@@ -499,6 +525,15 @@ internal fun LocalSearchScreen(
 
     // The rows of a card touch each other, so the space between the parts of the page is their own.
     val gap = 10.dp
+    // A keyboard leaves a low window no room for the title above the field.
+    var typing by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val keyboardShown by remember(density, keyboard) { derivedStateOf { keyboard.getBottom(density) > 0 } }
+    val low = windowLayout().lowLandscape
+    val titleAway = typing && keyboardShown && low
+    // The field then lies above the keyboard by itself, so the window does not slide up to it.
+    if (low) SheetKeyboardInset()
     Surface(
         modifier = Modifier.fillMaxSize().themedBackground(AppBackground),
     ) {
@@ -506,15 +541,20 @@ internal fun LocalSearchScreen(
             contentPadding = pagePadding(bottom = bottomChromeInset()),
             modifier = Modifier.fillMaxSize().themedBackground(AppBackground).statusBarsPadding(),
         ) {
-            item { Box(Modifier.padding(bottom = gap)) { SearchTopBar() } }
-            stickyHeader {
+            if (!titleAway) item { Box(Modifier.padding(bottom = gap)) { SearchTopBar() } }
+            stickyHeader(key = "field") {
                 SearchStickyBar(
                     text = text,
-                    onFocusChange = {},
+                    onFocusChange = { typing = it },
+                    onListen = if (Recognition.available(context)) ({ Recognition.open(navController) }) else null,
                     onTextChange = { text = it },
                 )
             }
-            item { LocalChips(listOf(LOCAL, PODCASTS), kind, Modifier.padding(top = 4.dp)) { kind = it } }
+            item {
+                val kinds = listOf(LOCAL, PODCASTS)
+                if (immersive) Segments(kinds, kinds.indexOf(kind), { kind = kinds[it] }, Modifier.acrossPage().padding(horizontal = Gutter, vertical = 6.dp))
+                else LocalChips(kinds, kind, Modifier.padding(top = 4.dp)) { kind = it }
+            }
             if (radio && q.isEmpty() && kind == LOCAL) {
                 item { LiveRadioRow(Modifier.padding(top = gap)) { navController.navigate(Routes.Radio.route) } }
             }
@@ -528,7 +568,7 @@ internal fun LocalSearchScreen(
                         text = Lang.t("Search songs, albums and artists on this phone."),
                         color = ZiroTextSecondary,
                         fontSize = 14.5.sp,
-                        modifier = Modifier.padding(top = gap).padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(top = gap).padding(horizontal = homeEdge, vertical = 6.dp),
                     )
                 }
                 val recent = snapshot.recentlyAdded.take(5)
@@ -784,21 +824,23 @@ fun SearchSongRow(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) {
-                onPlayed()
-                // Start a radio from the tapped track (queue = this song + Spotify
-                // recommendations) rather than queuing the whole search list.
-                searchViewModel.startRadioFromSong(song)
-                searchViewModel.updateSongState(
-                    song.coverUri,
-                    song.title,
-                    song.singer,
-                    true,
-                    song.id,
-                    0,
-                    song.album,
-                )
-                SongPlayer.playChosen(song.url, context)
-                NativePrefetch.row(song)
+                com.music.spotui.ui.components.SongTapAsk.handle(song) {
+                    onPlayed()
+                    // Start a radio from the tapped track (queue = this song + Spotify
+                    // recommendations) rather than queuing the whole search list.
+                    searchViewModel.startRadioFromSong(song)
+                    searchViewModel.updateSongState(
+                        song.coverUri,
+                        song.title,
+                        song.singer,
+                        true,
+                        song.id,
+                        0,
+                        song.album,
+                    )
+                    SongPlayer.playPicked(song.url, context)
+                    NativePrefetch.row(song)
+                }
             },
     ) {
         Row(
@@ -840,7 +882,7 @@ fun SearchSongRow(
 
         val saveView = LocalView.current
         SaveButton(
-            saved = isLiked,
+            saved = com.music.spotui.playlistedit.rememberAdded(song.spotifyTrackId, isLiked),
             item = song.id,
             size = 20.dp,
             touch = 36.dp,
@@ -937,7 +979,7 @@ fun SearchAlbumRow(album: com.music.spotui.data.entity.AlbumsModel, onClick: () 
 /** Spotify's "Browse all" categories: name + tile colour + the search query it runs. */
 internal val browseCategories: List<Triple<String, Color, String>> = listOf(
     Triple("Music", Color(0xFFDC148C), "Top hits"),
-    Triple("Podcasts", Color(0xFF1E3264), "Podcast"),
+    Triple("Podcasts", Color(0xFF006450), "Podcast"),
     Triple("Made For You", Color(0xFF8768A8), "Discover weekly"),
     Triple("New Releases", Color(0xFFE8115B), "New releases"),
     Triple("Pop", Color(0xFF8D67AB), "Pop"),
@@ -976,9 +1018,9 @@ fun BrowseAllSection(
         if (showRadio) add(Triple(LIVE_RADIO_TILE, LiveRadioColor, ""))
     }
     val tiles = own + browseCategories
-    val columns = columnsOnPage(2, atMost = 4)
+    val columns = if (immersive) coverColumns(atMost = 4) else columnsOnPage(2, atMost = 4)
     Column(modifier = Modifier.acrossPage().fillMaxWidth()) {
-        Text(
+        if (immersive) ShelfHeading("Browse all", Modifier.padding(top = 6.dp, bottom = 2.dp)) else Text(
             text = "Browse all",
             color = ZiroTextPrimary,
             fontSize = 22.sp,
@@ -989,7 +1031,7 @@ fun BrowseAllSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp, 4.dp),
+                    .tileRow(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 rowItems.forEach { (name, color, query) ->
@@ -1013,12 +1055,15 @@ fun BrowseAllSection(
     }
 }
 
+/** The gaps around a row of tiles. */
+private fun Modifier.tileRow(): Modifier = if (immersive) padding(horizontal = Gutter, vertical = 6.dp) else padding(8.dp, 4.dp)
+
 /** The Live radio tile by itself, as wide as it is among the other tiles. */
 @Composable
 private fun LiveRadioRow(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val columns = columnsOnPage(2, atMost = 4)
+    val columns = if (immersive) coverColumns(atMost = 4) else columnsOnPage(2, atMost = 4)
     Row(
-        modifier = modifier.acrossPage().fillMaxWidth().padding(8.dp, 4.dp),
+        modifier = modifier.acrossPage().fillMaxWidth().tileRow(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BrowseCategoryTile(LIVE_RADIO_TILE, LiveRadioColor, "", Modifier.weight(1f), R.drawable.radio_live, onClick)
@@ -1049,6 +1094,7 @@ private fun BrowseCategoryTile(
             value = runCatching { com.music.spotui.data.api.BrowseTileImages.coverFor(context, query) }.getOrDefault("")
         }
     }
+    if (immersive) return CategoryTile(name, color, cover, iconRes, modifier, onClick)
     Box(
         modifier = modifier
             .height(96.dp)
@@ -1097,6 +1143,10 @@ private fun BrowseCategoryTile(
 
 @Composable
 fun SearchTopBar() {
+    if (immersive) return Row(Modifier.acrossPage().fillMaxWidth().padding(start = Gutter, end = Gutter, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        PageTitle(Lang.t("Search"), Modifier.weight(1f))
+        RoundAction(rememberVectorPainter(com.music.spotui.codes.SpotifyCodeIcon), Lang.t("Scan a Spotify Code"), RoundButton, filled = false) { com.music.spotui.codes.SpotifyCodeState.scan() }
+    }
     Row(horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1126,14 +1176,17 @@ fun SearchStickyBar(
     text: String,
     onFocusChange: (Boolean) -> Unit = {},
     onOpenOverlay: (() -> Unit)? = null,
+    onListen: (() -> Unit)? = null,
     onTextChange: (String) -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
-    val shape = LookUi.round(10f)
+    val shape = LookUi.round(if (immersive) 14f else 10f)
     val baseModifier = Modifier
+        // What scrolls by is covered up to the edges of the page.
+        .then(if (immersive) Modifier.background(AppBackground) else Modifier)
         .acrossPage()
         .fillMaxWidth()
-        .padding(10.dp)
+        .padding(if (immersive) Gutter else 10.dp, if (immersive) 8.dp else 10.dp)
         .clip(shape)
         .height(55.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         .themedBackground(ZiroSurfaceSoft, shape)
@@ -1154,7 +1207,8 @@ fun SearchStickyBar(
     ){
         Icon(
             painterResource(id = R.drawable.ic_search_big),
-            tint = ZiroTextPrimary,
+            tint = if (immersive) ZiroTextSecondary else ZiroTextPrimary,
+            modifier = if (immersive) Modifier.padding(start = 6.dp).size(22.dp) else Modifier,
             contentDescription = "")
 
         TextField(
@@ -1190,5 +1244,16 @@ fun SearchStickyBar(
                 )
             }
         )
+        // As at the end of the opened search field; it gives way to what is typed.
+        if (onListen != null && text.isEmpty()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onListen)
+                    .semantics { contentDescription = Lang.t("Identify a song") },
+            ) { Icon(MenuGlyphs.Microphone, null, tint = ZiroTextSecondary, modifier = Modifier.size(22.dp)) }
+        }
     }
 }

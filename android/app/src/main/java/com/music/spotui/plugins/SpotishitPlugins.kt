@@ -32,6 +32,7 @@ import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.plugin.host.dispatch.DispatcherEvent
 import com.music.spotui.plugin.host.media.HostIntroCache
 import com.music.spotui.plugin.host.registry.ProviderDefaults
+import com.music.spotui.desk.ComputerDirectProvider
 import com.music.spotui.stream.DirectProvider
 import com.music.spotui.stream.PlaybackAccounts
 import com.music.spotui.stream.PlaybackDownloadAuth
@@ -272,7 +273,7 @@ object SpotishitPlugins {
         val lowEnd = BackgroundBudget.lowEndDevice(application)
         created = PluginHost(
             context = application,
-            builtInProviders = listOf(DirectProvider()),
+            builtInProviders = listOf(DirectProvider(), ComputerDirectProvider(application)),
             dangerousHostProvider = { dangerousHost },
             timeoutConfig = HostTimeoutConfig(
                 bindConnectTimeoutMs = if (lowEnd) 12_000L else 8_000L,
@@ -394,6 +395,7 @@ object SpotishitPlugins {
         com.music.spotui.downloads.DownloadPatience.apply(application, created)
         // Follow my order exactly and Find the best quality (Order tab of the extension store).
         com.music.spotui.extensions.SourceRules.install(application, created.dispatcher)
+        com.music.spotui.extensions.VerifiedQuality.install(application)
         // Background lookups reach each extension at most once every 2.5 s (every 10 s for an hour
         // after it reported a rate limit), so preparing a screen of songs is not a burst of requests.
         created.dispatcher.backgroundSpacingMs = BACKGROUND_SPACING_MS
@@ -427,7 +429,7 @@ object SpotishitPlugins {
                 }
             }
         }
-        ProviderBridge.install(PluginProviderBridge(created))
+        ProviderBridge.install(PluginProviderBridge(created).apply { wakeObservers() })
     }
 
     /**

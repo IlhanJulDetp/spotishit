@@ -24,6 +24,7 @@ import com.music.spotui.lossless.LosslessCheck
 import com.music.spotui.lyrics.SpicyData
 import com.music.spotui.podcast.EpisodeDownloads
 import com.music.spotui.stream.DownloadFolder
+import com.music.spotui.stream.LyricsFile
 import com.music.spotui.stream.MusicFolder
 import com.music.spotui.stream.PlaybackArtwork
 import com.music.spotui.local.PlaylistFiles
@@ -33,6 +34,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /*
  * Saved-download bookkeeping. Files are written by the download engines into the app's
@@ -70,17 +72,21 @@ private fun downloadsDir(context: Context): File = File(context.filesDir, DOWNLO
 
 /**
  * The process-wide index for the downloads directory. The first call loads the index,
- * migrates entries from the legacy preferences and removes leftover temporary files.
+ * migrates entries from the legacy preferences and removes leftover temporary files. Whether the
+ * files are still there is looked at afterwards, because a tap on a song waits for this list.
  */
 private fun index(context: Context): DownloadIndex {
     MusicFolder.init(context)
     cachedIndex?.let { return it }
     synchronized(cacheLock) {
         cachedIndex?.let { return it }
-        val created = DownloadIndex(downloadsDir(context), listOf(EpisodeDownloads.folder(context)))
+        val created = DownloadIndex(downloadsDir(context), listOf(EpisodeDownloads.folder(context)), checked = false)
         migrateLegacyDownloads(context, created)
         created.sweep()
         cachedIndex = created
+        thread(name = "spotishit-download-check", isDaemon = true) {
+            if (created.dropUnusable()) bumpRecognitionRevision()
+        }
         return created
     }
 }
@@ -126,7 +132,10 @@ fun removeDownload(context: Context, songId: String) {
     val index = index(context)
     index.get(songId)?.let { entry ->
         if (DownloadFolder.isDocument(entry.path)) DownloadFolder.remove(context, entry.path)
-        else runCatching { File(entry.path).delete() }
+        else {
+            runCatching { File(entry.path).delete() }
+            LyricsFile.remove(context, entry.path)
+        }
     }
     index.remove(songId)
     com.music.spotui.stream.DownloadRecognition.scheduleRefresh(context)
@@ -140,6 +149,7 @@ fun recognitionRevision(): kotlinx.coroutines.flow.StateFlow<Int> = recognitionR
 /** Signals Compose observers that recognized downloads should be re-evaluated. */
 fun bumpRecognitionRevision() {
     recognitionRevisionFlow.update { it + 1 }
+    com.music.spotui.desk.DeskLink.songsChanged()
 }
 
 /**
@@ -192,8 +202,12 @@ fun getIndexedDownloadEntries(context: Context): List<Pair<SongsModel, String>> 
 fun indexedDownload(context: Context, id: String): Pair<SongsModel, String>? =
     index(context).get(id)?.let { toSongModel(it) to it.path }
 
-/** Every downloadable track with the file that holds it, including recognized legacy/external files. */
-fun getDownloadedEntries(context: Context): List<Pair<SongsModel, String>> {
+/**
+ * Every downloadable track with the file that holds it, including recognized legacy/external files.
+ * Without [recognized] only those of the download list, which needs no scan of the folders.
+ */
+@JvmOverloads
+fun getDownloadedEntries(context: Context, recognized: Boolean = true): List<Pair<SongsModel, String>> {
     val indexed = getIndexedDownloadEntries(context)
     val seenPaths = HashSet<String>(indexed.size * 2 + 16)
     val merged = ArrayList<Pair<SongsModel, String>>(indexed.size + 16)
@@ -211,8 +225,8 @@ fun getDownloadedEntries(context: Context): List<Pair<SongsModel, String>> {
         if (!seenPaths.add(canonical)) continue
         merged.add(pair)
     }
-    val recognized = com.music.spotui.stream.DownloadRecognition.allRecognized(context)
-    for (candidate in recognized) {
+    if (!recognized) return merged
+    for (candidate in com.music.spotui.stream.DownloadRecognition.allRecognized(context)) {
         val canonical = if (DownloadFolder.isDocument(candidate.path)) candidate.path
         else runCatching { File(candidate.path).canonicalPath }.getOrDefault(candidate.path)
         if (!seenPaths.add(canonical)) continue

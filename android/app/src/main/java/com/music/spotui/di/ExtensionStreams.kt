@@ -37,9 +37,11 @@ import com.music.spotui.cache.PlaybackCache
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.isSpotifyPlaybackCacheEnabled
 import com.music.spotui.drive.DriveCopies
+import com.music.spotui.drive.DriveCopy
 import com.music.spotui.drive.DrivePlayback
 import com.music.spotui.drive.DriveSongs
 import com.music.spotui.drive.DriveStreams
+import com.music.spotui.karaoke.PlayedSources
 import com.music.spotui.lossless.LosslessTap
 import com.music.spotui.orpheon.OrpheonDash
 import com.music.spotui.orpheon.OrpheonRuntime
@@ -267,10 +269,10 @@ internal class ExtensionStreams(
         val key = if (orpheon) {
             val provider = OrpheonRuntime.streamProvider(providerId) ?: return false
             val descriptor = PluginRoutes.descriptor(song, tier, pinned = false)
-            PlaybackCache.extensionKey(providerId, tier, canonicalTrack, provider.assetKey(descriptor))
+            PlaybackCache.extensionKey(providerId, tier, canonicalTrack, provider.assetKey(descriptor), explicit = song.explicit)
         } else {
             val asset = PlaybackCache.externalAssetKey(providerId, tier, spotifyId)
-            PlaybackCache.extensionKey(providerId, tier, canonicalTrack, asset)
+            PlaybackCache.extensionKey(providerId, tier, canonicalTrack, asset, explicit = song.explicit)
         }
         if (PlaybackCache.hasInstantStart(appContext, key)) return true
         if (orpheon) return false
@@ -387,7 +389,8 @@ internal class ExtensionStreams(
                     .setPosition(0L)
                     .setLength(if (length > 0L) length else C.LENGTH_UNSET.toLong())
                     .build()
-                CacheWriter(cacheSource, spec, null, null).cache()
+                var end = C.LENGTH_UNSET.toLong()
+                CacheWriter(cacheSource, spec, null) { requestLength, _, _ -> end = requestLength }.cache()
                 var cached = PlaybackCache.cachedPrefixBytes(appContext, key)
                 // If ExoPlayer briefly held a cache-fragment write lock while actively streaming,
                 // run follow-up passes so any remaining fragments are committed cleanly.
@@ -399,9 +402,7 @@ internal class ExtensionStreams(
                     runCatching { CacheWriter(cacheSource, spec, null, null).cache() }
                     cached = PlaybackCache.cachedPrefixBytes(appContext, key)
                 }
-                if (length <= 0L && cached > 0L) {
-                    PlaybackCache.recordContentLength(appContext, key, cached)
-                }
+                if (length <= 0L) PlaybackCache.recordReadLength(appContext, key, end)
                 if (PlaybackCache.isFullyCached(appContext, key)) {
                     PlaybackCache.evictDuplicateProviders(
                         appContext,
@@ -490,6 +491,10 @@ internal class ExtensionStreams(
                     .createMediaSource(manifest, mediaItem)
             }
         }
+        // Only an address can be read by two at once; a pipe gives each byte to one reader.
+        if (stream.transportType == PluginContract.TransportType.URL) {
+            mediaItem.localConfiguration?.customCacheKey?.let { PlayedSources.keep(it, factory) }
+        }
         return ProgressiveMediaSource.Factory(whileLoading(stream, factory))
             .setLoadErrorHandlingPolicy(retries)
             .createMediaSource(mediaItem)
@@ -528,6 +533,7 @@ internal class ExtensionStreams(
             tier,
             canonicalPluginTrackKey(query, song),
             "pipe:${audio.sampleRateHz}:${audio.bitDepth}",
+            explicit = song?.explicit == true,
         )
         return LosslessTap.wrap(appContext, upstream, source.mediaItem.localConfiguration?.uri, key)
     }
@@ -564,7 +570,7 @@ internal class ExtensionStreams(
                     ?: return null
             else -> return null
         }
-        return PlaybackCache.extensionKey(provider, tier, canonicalTrack, asset)
+        return PlaybackCache.extensionKey(provider, tier, canonicalTrack, asset, explicit = song?.explicit == true)
     }
 
     fun recentPluginStream(
@@ -597,7 +603,7 @@ internal class ExtensionStreams(
                 ?: canonicalTrack.removePrefix(SPOTIFY_TRACK_PREFIX)
             val extId = provider.removePrefix("orpheon.")
             val asset = "$extId|$trackId|${OrpheonTracks.quality(tier)}"
-            val key = PlaybackCache.extensionKey(provider, tier, canonicalTrack, asset)
+            val key = PlaybackCache.extensionKey(provider, tier, canonicalTrack, asset, explicit = song?.explicit == true)
             val prefix = PlaybackCache.cachedPrefixBytes(context, key)
             val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
             if (completeOnly) {
@@ -632,7 +638,7 @@ internal class ExtensionStreams(
         val trackId = song?.spotifyTrackId?.takeIf { it.isNotBlank() }
             ?: canonicalTrack.removePrefix(SPOTIFY_TRACK_PREFIX)
         if (trackId.isNotBlank()) {
-            val keyPrefix = PlaybackCache.extensionKey(provider, tier, canonicalTrack, "")
+            val keyPrefix = PlaybackCache.extensionKey(provider, tier, canonicalTrack, "", explicit = song?.explicit == true)
             val preferredAsset = PlaybackCache.externalAssetKey(provider, tier, trackId)
             val asset = PlaybackCache.cachedExtensionAsset(
                 keys = { runCatching { cache.keys }.getOrDefault(emptySet()) },
@@ -701,6 +707,42 @@ internal class ExtensionStreams(
         if (!isSpotifyPlaybackCacheEnabled(context) || DriveCopies.hasNone(context, track.spotifyTrackId.orEmpty())) return null
         return withContext(Dispatchers.IO) { DrivePlayback.instead(context, track) }?.let { PluginHostResult.Success(it) }
     }
+
+    /**
+     * A complete copy of [song] on the phone that a start plays instead of a stream: it is as good as
+     * the quality [tier] asks for, and comes from a source that is asked before Direct. Null when there
+     * is none.
+     */
+    suspend fun storedCopyAsGood(
+        context: Context,
+        query: String,
+        song: SongsModel,
+        tier: String,
+        excluded: Set<String>,
+    ): ResolvedPlayback? {
+        if (!isSpotifyPlaybackCacheEnabled(context)) return null
+        val host = PluginRoutes.host() ?: return null
+        val rows = PluginRoutes.sourceRows(context, tier)
+        val asked = PluginRoutes.beforeDirect(rows, excluded).mapTo(hashSetOf()) { it.providerId }
+        return withContext(Dispatchers.IO) {
+            host.dispatcher.resolveCachedPlayback(
+                track = PluginRoutes.descriptor(song, tier, pinned = false),
+                pinnedProviderId = null,
+                excludedProviderIds = excluded + rows.map { it.providerId }.filterNot { it in asked },
+                cachedStream = { provider, _ ->
+                    recentPluginStream(context, query, provider, tier, completeOnly = true)?.takeIf { stream ->
+                        pluginMediaKey(query, provider, tier, stream, song)?.let { isAsGood(context, it, song, tier) } == true
+                    }
+                },
+            )
+        }
+    }
+
+    /** Whether the complete copy under [key] has the quality [tier]: a source may have answered with less than was asked. */
+    private fun isAsGood(context: Context, key: String, song: SongsModel, tier: String): Boolean = DriveCopy.meets(
+        tier, PlaybackCache.streamContainer(context, key).orEmpty(),
+        DriveCopy.kbpsOf(PlaybackCache.contentLength(context, key), song.durationMs),
+    )
 
     suspend fun findCompleteCachedStream(
         context: Context,

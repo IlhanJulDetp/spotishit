@@ -74,6 +74,11 @@ data class BundleManifest(
      */
     val lossless: Boolean? = null,
     /**
+     * Whether the extension returns Dolby Atmos (E-AC-3 with Joint Object Coding) for songs that have
+     * it (manifest `atmos`). Only such extensions are asked for it.
+     */
+    val atmos: Boolean = false,
+    /**
      * What the listener has to do outside Spotishit before the extension serves audio, such as
      * creating an account or requesting an API key (manifest `setup`); null when nothing is needed.
      */
@@ -170,6 +175,7 @@ data class BundleManifest(
         put("supportsCellular", supportsCellular)
         if (supportedQualities.isNotEmpty()) put("supportedQualities", JSONArray(supportedQualities))
         lossless?.let { put("lossless", it) }
+        if (atmos) put("atmos", true)
         if (hasStaticSettingsSchema) put("hasStaticSettingsSchema", true)
         if (hostAccounts.isNotEmpty()) put("hostAccounts", JSONArray(hostAccounts))
         if (!category.isNullOrBlank()) put("category", category)
@@ -233,6 +239,7 @@ data class BundleManifest(
                 declarativeBlocks = BundleBlocksSpec.parse(obj.optJSONObject("blocks")),
                 listenerSites = obj.optBoolean("listenerSites", false),
                 lossless = if (obj.has("lossless") && !obj.isNull("lossless")) obj.optBoolean("lossless") else null,
+                atmos = obj.optBoolean("atmos", false),
                 setup = ExtensionSetup.parse(obj.optJSONObject("setup")),
             )
         }

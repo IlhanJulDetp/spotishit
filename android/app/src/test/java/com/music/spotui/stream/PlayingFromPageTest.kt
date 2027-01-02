@@ -30,7 +30,9 @@ import com.music.spotui.ui.navigation.localArtistRoute
 import com.music.spotui.ui.navigation.playlistRoute
 import com.music.spotui.ui.navigation.serverRoute
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -75,6 +77,18 @@ class PlayingFromPageTest {
             nav.popBackStack()
         }
         return pages
+    }
+
+    @Test
+    fun routesToTheSamePage() {
+        fun same(one: String, other: String) = PlayerContextLink.samePage(one, other)
+        assertTrue(same(albumRoute("Album", "Artist", "2020", "1"), albumRoute("Album", "Artist", id = "1")))
+        assertFalse(same(albumRoute("Album", "Artist", id = "1"), albumRoute("Album", "Artist", id = "2")))
+        assertTrue("one of them is known by its name alone", same(albumRoute("Album", "Artist"), albumRoute("Album", "Artist", id = "2")))
+        assertFalse(same(albumRoute("Album"), artistRoute("Album")))
+        assertFalse(same(localAlbumRoute(1, "one"), localAlbumRoute(2, "two")))
+        assertTrue(same(Routes.Downloads.route, Routes.Downloads.route))
+        assertFalse(same(Routes.Downloads.route, Routes.Liked.route))
     }
 
     @Test

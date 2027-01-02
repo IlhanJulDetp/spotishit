@@ -37,7 +37,8 @@ interface ExtensionStore {
 
     /**
      * Downloads, verifies and installs a catalog entry. Progress is reported through [state].
-     * Returns whether it was installed; the store shows the reason when it was not.
+     * Returns whether it was installed; the store shows the reason when it was not. An extension
+     * from another developer's repository is shown on the install sheet first.
      */
     suspend fun install(id: String): Boolean
 
@@ -58,6 +59,12 @@ interface ExtensionStore {
 
     /** Allows extensions declaring `hostAccounts` read-only access to active host sessions. */
     suspend fun setAllowHostAccounts(enabled: Boolean) {}
+
+    /** Prepares the external install sheet for the package at [address], a repository or a `.zip`. */
+    suspend fun openExternalAddress(address: String) {}
+
+    /** Prepares the external install sheet for the Orpheon package in [file], which is deleted. */
+    suspend fun openExternalPackage(file: File, displayName: String) {}
 
     /** Prepares the external install sheet for a `spotishit://extension/<id>` deep link. */
     suspend fun openExternalExtensionLink(id: String) {}
@@ -86,12 +93,17 @@ interface ExtensionStore {
 
     /** Signs out of the extension's account, if it has one. */
     suspend fun signOut(id: String)
+
+    /** How often an extension was downloaded from the repository that [origin] names, or null when nobody counts it. */
+    suspend fun downloads(origin: String?): Long? = null
 }
 
 /** Everything the Extensions screens draw. */
 data class ExtensionsState(
     val installed: List<ExtensionListing> = emptyList(),
     val discover: List<ExtensionListing> = emptyList(),
+    /** What other developers offer in their public repositories and the catalog does not list. */
+    val found: List<ExtensionListing> = emptyList(),
     /** APK and Dangerous Mode plugins found on the device. Shown only under Advanced. */
     val advanced: List<ExtensionListing> = emptyList(),
     val catalogStatus: CatalogStatus = CatalogStatus.Idle,
@@ -139,6 +151,14 @@ data class ExternalInstallPreview(
 
 /** Lifecycle of an external `.sxt` or `spotishit://extension/<id>` install sheet. */
 sealed interface ExternalInstallState {
+    /** The extension that the sheet shows, once it is known. */
+    val id: String? get() = when (this) {
+        is Ready -> preview.id
+        is Installing -> preview.id
+        is Installed -> preview.id
+        is Loading, is Refused -> null
+    }
+
     data object Loading : ExternalInstallState
     data class Ready(val preview: ExternalInstallPreview) : ExternalInstallState
     data class Installing(val preview: ExternalInstallPreview, val progress: Float?) : ExternalInstallState
@@ -179,16 +199,20 @@ data class ExtensionListing(
     val hasSettings: Boolean,
     val publisherName: String = "Obelisk Bots",
     val publisherKind: ExtensionPublisherKind = ExtensionPublisherKind.Official,
+    /** Pictures that the author advertises it with. The store's featured card shows the first one. */
     val screenshots: List<String> = emptyList(),
     val updatedAt: String? = null,
+    /** How many listeners have it, as counted for Top charts. */
     val installs: Long = 0L,
+    /** The stars of its public repository. */
+    val stars: Int = 0,
     val hostAccounts: List<String> = emptyList(),
     val origin: String? = null,
     val category: String? = null,
     /**
-     * True when the extension returns lossless audio (FLAC, ALAC or WAV): declared by its
-     * manifest or catalog entry, or known for the built-in lossless sources. The quality setting
-     * and the store's Lossless filter use it.
+     * True when the extension returns lossless audio (FLAC, ALAC or WAV): one of the sources the
+     * app knows, or one whose audio was verified ([VerifiedQuality]). The store's Lossless filter
+     * uses it.
      */
     val lossless: Boolean = false,
     /**
@@ -196,6 +220,8 @@ data class ExtensionListing(
      * when the extension asks for it; the detail page offers to run it again.
      */
     val browserCheck: Boolean = false,
+    /** True while the result of the last [browserCheck] is good, as the extension reported. */
+    val browserCheckPassed: Boolean = false,
     /**
      * What the listener has to set up outside Spotishit before the extension plays, such as an
      * account or an API key ([ExtensionSetups]); null when nothing is needed.
@@ -209,6 +235,8 @@ data class ExtensionListing(
      * [setupNeeded] to decide what needs the listener's attention ([ExtensionIssues]).
      */
     val needsAction: Boolean = false,
+    /** True for an installed extension that has failed at nearly every song for days. */
+    val keepsFailing: Boolean = false,
 )
 
 /** What an extension adds, shown as chips and as rows on the detail page. */

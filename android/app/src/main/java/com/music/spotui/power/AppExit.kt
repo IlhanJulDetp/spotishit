@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import com.music.spotui.desk.DeskStore
 
 /**
  * Ends the app's processes after the listener closed the app by swiping it away from the recent
@@ -48,17 +49,26 @@ object AppExit {
      */
     internal fun hasOpenPage(manager: ActivityManager): Boolean = manager.appTasks.any { it.taskInfo.numActivities > 0 }
 
+    /** As above, for the app of [context]. */
+    fun hasOpenPage(context: Context): Boolean =
+        runCatching { hasOpenPage(context.getSystemService(ActivityManager::class.java)) }.getOrDefault(false)
+
     private fun close(context: Context) {
         val me = Process.myPid()
         val manager = context.getSystemService(ActivityManager::class.java)
         // The listener opened the app again within the wait: it stays.
-        if (runCatching { manager != null && hasOpenPage(manager) }.getOrDefault(false)) {
+        if (hasOpenPage(context)) {
             Log.i(TAG, "opened again before closing; the app stays")
             return
         }
         val others = runCatching { manager?.runningAppProcesses.orEmpty() }.getOrDefault(emptyList())
             .filter { it.pid != me && it.processName.startsWith(context.packageName) && !it.processName.endsWith(WALLPAPER_PROCESS) }
         for (process in others) runCatching { Process.killProcess(process.pid) }
+        // A linked computer can reach the phone while the app is closed, which takes this process.
+        if (DeskStore.staysReachable(context)) {
+            Log.i(TAG, "closed by the listener: ended ${others.size} other process(es); the main one waits for the computer")
+            return
+        }
         Log.i(TAG, "closed by the listener: ended ${others.size} other process(es) and the main process")
         Process.killProcess(me)
     }

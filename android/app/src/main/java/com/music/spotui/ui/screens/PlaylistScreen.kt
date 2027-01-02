@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +69,8 @@ import com.music.spotui.di.SpotifyShuffleMode
 import com.music.spotui.di.SpotifyWebPlayer
 import com.music.spotui.downloads.KeptDownloadSync
 import com.music.spotui.downloads.KeptDownloads
+import com.music.spotui.hide.HiddenSongs
+import com.music.spotui.hide.rememberHiddenSongs
 import com.music.spotui.playlistedit.AddedBy
 import com.music.spotui.playlistedit.PlaylistEdit
 import com.music.spotui.stream.DownloadPanel
@@ -84,11 +85,15 @@ import com.music.spotui.ui.components.SeenCovers
 import com.music.spotui.ui.components.rememberDownloadedTrackIds
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIdsState
 import com.music.spotui.ui.components.themedBackground
+import com.music.spotui.ui.immersive.behindGlass
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.viewmodel.PlaylistViewModel
+import com.music.spotui.ui.window.PageSurface
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.toWindowEdge
 import com.music.spotui.update.CatalogUnavailable
 import kotlinx.coroutines.delay
 
@@ -139,6 +144,7 @@ fun PlaylistScreen(navController: NavController, playlistId: String, playlistNam
     if (sorting) {
         PlaylistSortSheet(
             current = sort,
+            songs = rows.songs,
             onSelect = {
                 sorting = sortSheetStays(sort, it)
                 sort = it
@@ -161,15 +167,11 @@ fun PlaylistScreen(navController: NavController, playlistId: String, playlistNam
         if (songs.isNotEmpty()) model.followLoadedRows(songs)
     }
     val menus = remember { PlaylistSongMenus() }
-    PlaylistSongMenus(menus, playlistId, rows, navController)
+    PlaylistSongMenus(menus, playlistId, playlist.title, rows, navController)
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(ThemeStore.map(AppBackground.toArgb())),
-        contentColor = Color.Transparent,
-    ) {
+    PageSurface(Color(ThemeStore.map(AppBackground.toArgb()))) {
         when {
-            response is Response.Loading -> Loader()
+            response is Response.Loading || !rows.sorted -> Loader()
             response is Response.Error && songs.isEmpty() ->
                 CatalogUnavailable("Couldn't load this playlist", Modifier.fillMaxSize()) { model.loadPlaylist(playlistId) }
             else -> PlaylistPage(navController, model, player, playlist, sort, skipUnavailable, menus, onSort = { sorting = true })
@@ -179,7 +181,7 @@ fun PlaylistScreen(navController: NavController, playlistId: String, playlistNam
 
 /** The page of a playlist whose songs are there. */
 @Composable
-private fun PlaylistPage(
+internal fun PlaylistPage(
     navController: NavController,
     model: PlaylistViewModel,
     player: PlayerViewModel,
@@ -200,15 +202,15 @@ private fun PlaylistPage(
 
     val savedIds = rememberDownloadedTrackIds(songs)
     val offlineUnavailable = rememberOfflineUnavailableTrackIdsState(songs, savedIds)
+    val hidden = rememberHiddenSongs(remember(playlist.id) { HiddenSongs.playlist(playlist.id) })
     val downloaded = remember(songs, savedIds, playlist.rows.everyRow) {
         playlist.rows.everyRow && songs.isNotEmpty() && songs.all { savedIds?.contains(it.id) == true }
     }
-    val marks = remember(savedIds, offlineUnavailable, adders) { SongMarks(savedIds, offlineUnavailable, adders) }
-    // A current track is one of this playlist's tracks that is also playing. Only the play controls
-    // read it, so the page itself does not run again when playback starts or pauses.
+    val marks = remember(savedIds, offlineUnavailable, adders, hidden) { SongMarks(savedIds, offlineUnavailable, adders, hidden) }
+    // Only the play controls read it, so the page itself does not run again when playback starts or pauses.
     val playing = remember(songs) {
         derivedStateOf {
-            songs.any { PlaybackTransitionGuard.isCurrent(it, model.currentSongId.value) } && model.currentSongPlayingState.value
+            model.currentSongPlayingState.value && model.playsFrom(songs)
         }
     }
 
@@ -260,9 +262,9 @@ private fun PlaylistPage(
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection).behindGlass(collapse),
             state = listState,
-            contentPadding = pagePadding(bottom = bottomChromeInset()),
+            contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
         ) {
             PlaybackPlaylistUi.enter(query, palette.value)
             playlistFindBarItem(reveal = findReveal, queryState = query, paletteState = palette)
@@ -289,6 +291,9 @@ private fun PlaylistPage(
             items(count = list.songs.size, key = { index -> list.keys[index] }) { index ->
                 PlaylistSongRow(index, list, playlist, marks, selection, model, actions, menus)
             }
+            if (immersive && playlist.details.time.isNotBlank() && query.value.isBlank()) {
+                item(key = "description") { PlaylistDescriptionBelow(playlist, actions) }
+            }
             if (endShown) {
                 playlistEnd(
                     end,
@@ -311,6 +316,7 @@ private fun PlaylistPage(
             leadItems = 2,
             top = PLAYLIST_BAR_CLEARANCE,
             bottom = bottomChromeInset(),
+            listed = ListedSongs(list.songs, model.currentSongId),
         )
         SelectionBar(playlist, rights, selection, actions, sheets, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChromeInset()))
     }
@@ -343,8 +349,13 @@ private fun rememberPlaylistPalette(playlist: ShownPlaylist): State<CoverPalette
     return palette
 }
 
-/** What the rows say of a song beside its name: whether it is downloaded, whether it cannot be played now, and who added it. */
-private class SongMarks(val savedIds: Set<Int>?, val offlineUnavailable: State<Set<Int>>, val adders: Map<String, AddedBy>)
+/** What the rows say of a song beside its name: whether it is downloaded, whether it cannot be played now, who added it, and whether it is hidden. */
+private class SongMarks(
+    val savedIds: Set<Int>?,
+    val offlineUnavailable: State<Set<Int>>,
+    val adders: Map<String, AddedBy>,
+    val hidden: Set<String>,
+)
 
 /** Hands the songs of the playlist to its downloads as they arrive. */
 @Composable
@@ -405,6 +416,8 @@ private fun LazyItemScope.PlaylistSongRow(
             offlineUnavailable = song.id in marks.offlineUnavailable.value,
             addedBy = marks.adders[PlaylistEdit.listedId(song)],
             addedHere = song.additionKey in playlist.rows.addedKeys,
+            hidden = song.spotifyTrackId in marks.hidden,
+            onShow = { actions.showAgain(song) },
             onPlay = { actions.playRow(list.songs, index) },
             onQueue = { actions.queue(song) },
             onMenu = { menus.song = song },
@@ -433,7 +446,7 @@ private fun SelectionBar(
         onClose = { selection.end() },
         onAddToPlaylist = { sheets.add(selection.chosen(songs), all = false) },
         onAddToQueue = {
-            actions.queueAll(selection.chosen(songs))
+            actions.queueChosen(selection.chosen(songs))
             selection.end()
         },
         onRemove = {

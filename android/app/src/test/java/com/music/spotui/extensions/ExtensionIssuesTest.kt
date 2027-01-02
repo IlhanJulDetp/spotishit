@@ -93,6 +93,15 @@ class ExtensionIssuesTest {
     }
 
     @Test
+    fun anExtensionThatKeepsFailingIsOfferedForRemovalWhileItIsOn() {
+        val issue = ExtensionIssues.of(base.copy(keepsFailing = true))!!
+        assertEquals(ExtensionIssues.Fix.REMOVE, issue.fix)
+        assertEquals("Keeps failing", issue.problem)
+        assertEquals("Remove", ExtensionIssues.actionLabel(issue.fix))
+        assertNull(ExtensionIssues.of(base.copy(keepsFailing = true, enabled = false)))
+    }
+
+    @Test
     fun updateKeepsOnlyExtensionsWithIssues() {
         ExtensionIssues.update(
             listOf(

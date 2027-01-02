@@ -260,13 +260,23 @@ public final class FeedSnapshotCache {
     }
 
     public synchronized List<SongsModel> likedSongs(String accountKey) {
-        List<SongsModel> songs = readSongs(accountKey, LIKED);
+        List<SongsModel> songs = storedSongs(accountKey, LIKED);
         return songs == null || songs.isEmpty() ? null : songs;
+    }
+
+    /** Whether {@link #likedSongs} answers with the whole list of this account and language. */
+    public synchronized boolean isLikedSongsComplete(String accountKey) {
+        return holdsWhole(accountKey, LIKED);
     }
 
     public synchronized List<SongsModel> playlistSongs(String accountKey, String playlistId) {
         if (playlistId == null) return null;
-        return readSongs(accountKey, SnapshotParts.playlistKey(playlistId));
+        return storedSongs(accountKey, SnapshotParts.playlistKey(playlistId));
+    }
+
+    /** Whether {@link #playlistSongs} answers with the whole list of this account and language. */
+    public synchronized boolean isPlaylistComplete(String accountKey, String playlistId) {
+        return playlistId != null && holdsWhole(accountKey, SnapshotParts.playlistKey(playlistId));
     }
 
     public synchronized AlbumsModel playlist(String accountKey, String playlistId) {
@@ -518,6 +528,11 @@ public final class FeedSnapshotCache {
         } catch (JSONException error) {
             saveFailed(error);
         }
+    }
+
+    /** Whether the stored rows of [playlistId] are its first ones only. */
+    public synchronized boolean isPlaylistIncomplete(String key, String playlistId) {
+        return matches(key) && SnapshotIndex.isIncomplete(index, SnapshotParts.playlistKey(playlistId));
     }
 
     public synchronized void invalidatePlaylist(String key, String playlistId) {
@@ -1007,6 +1022,46 @@ public final class FeedSnapshotCache {
             return codec.decode(value);
         } catch (JSONException | ClassCastException damaged) {
             SnapshotFiles.setAside(file, damaged);
+            return null;
+        }
+    }
+
+    private boolean holdsWhole(String accountKey, String partKey) {
+        return matches(accountKey) && songFile(partKey).isFile() && !SnapshotIndex.isIncomplete(index, partKey);
+    }
+
+    /**
+     * The track list stored under [partKey]. While this language holds no whole list, a longer
+     * whole one that the login stored in another language is the answer: the songs are the same,
+     * and a change of the language does not leave the library empty until it was read again.
+     */
+    private List<SongsModel> storedSongs(String accountKey, String partKey) {
+        List<SongsModel> own = readSongs(accountKey, partKey);
+        if (own != null && holdsWhole(accountKey, partKey)) return own;
+        List<SongsModel> other = readOtherLanguage(accountKey, partKey);
+        return other == null || own != null && own.size() > other.size() ? own : other;
+    }
+
+    /** The whole list under [partKey] that the login of [accountKey] stored last in another language, or null. */
+    private List<SongsModel> readOtherLanguage(String accountKey, String partKey) {
+        // The folder is selected by the read before; it need not exist yet.
+        if (isBlank(accountKey) || !accountKey.equals(selectedKey)) return null;
+        File[] languages = selectedLogin.listFiles(File::isDirectory);
+        if (languages == null) return null;
+        String name = songFile(partKey).getName();
+        File newest = null;
+        for (File language : languages) {
+            File file = new File(new File(language, "parts"), name);
+            if (language.equals(selectedDir) || !file.isFile() || storedPartialRows(file) != Integer.MAX_VALUE) continue;
+            if (newest == null || file.lastModified() > newest.lastModified()) newest = file;
+        }
+        if (newest == null) return null;
+        try (Reader reader = SnapshotFiles.reader(newest)) {
+            SongListJson.Part part = SongListJson.read(reader);
+            boolean sameList = partKey.equals(part.key) && part.account != null && ownerOf(part.account).equals(ownerOf(accountKey));
+            return sameList ? part.songs : null;
+        } catch (IOException | RuntimeException unreadable) {
+            log("the list of another language could not be read: " + unreadable.getMessage());
             return null;
         }
     }

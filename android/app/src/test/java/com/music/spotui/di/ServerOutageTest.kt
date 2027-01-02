@@ -25,10 +25,12 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.spotui.MyApplication
+import com.music.spotui.cache.DeferredStreamDataSource
 import com.music.spotui.connect.RemoteFollow
 import com.music.spotui.connect.RemotePlayback
 import com.music.spotui.connect.core.ClusterPlayer
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.downloads.DownloadSources
 import com.music.spotui.plugin.api.PluginContract.ErrorCode
 import com.music.spotui.plugin.api.v1.PluginError
 import com.music.spotui.plugin.host.PluginHostError
@@ -75,6 +77,7 @@ class ServerOutageTest {
 
     @Before
     fun setUp() {
+        nothingIsLeftOver()
         val app = MyApplication()
         ContextWrapper::class.java.getDeclaredField("mBase").apply { isAccessible = true }.set(app, context)
         MyApplication::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, app)
@@ -103,20 +106,23 @@ class ServerOutageTest {
     fun tearDown() {
         SongPlayer.stop()
         shadowOf(Looper.getMainLooper()).idle()
+        nothingIsLeftOver()
+        SongPlayer.currentRequest = ""
+        SongPlayer.appCtx = null
+        connection(null)
+    }
+
+    /** These objects live as long as the process, so another test class may have left a player or a rest of Direct. */
+    private fun nothingIsLeftOver() {
         for (name in listOf("holdingFailedTrack", "awaitingStart", "networkRecoveryActive", "lastFailureWasNetwork")) {
             field(name).setBoolean(null, false)
         }
         for (name in listOf("player", "boundState", "userStartedRequest", "pluginStreamQuery")) field(name).set(null, null)
         field("consecutiveFailureSkips").setInt(null, 0)
-        songs.forEach {
-            PlaybackTransitionGuard.clearFailed(it.id)
-            PlaybackStart.resetBackoffOnSuccess(context, it.url)
-        }
+        songs.forEach { PlaybackTransitionGuard.clearFailed(it.id) }
+        PlaybackStart.resetBackoff()
         directFailures.clear()
         waiting.clear()
-        SongPlayer.currentRequest = ""
-        SongPlayer.appCtx = null
-        connection(null)
     }
 
     @Test
@@ -139,7 +145,7 @@ class ServerOutageTest {
             idle(300_000L)
             assertEquals("$name: still the same song", songs[0].id, state.songId.value)
         }
-        assertEquals("one message for the whole outage", listOf("The server did not answer"), waiting.map { it.text })
+        assertEquals("one message for the whole outage", listOf("${DownloadSources.nameOf("down")}: Server error 504"), waiting.map { it.text })
     }
 
     @Test
@@ -186,7 +192,7 @@ class ServerOutageTest {
         repeat(50) { asked += failsAgainAfter(60_000L) }
         assertTrue("$asked requests in an hour", asked in 14..18)
         assertEquals(songs[0].url, query)
-        assertEquals("one message for the whole outage", listOf("The server did not answer"), waiting.map { it.text })
+        assertEquals("one message for the whole outage", listOf("${DownloadSources.nameOf("down")}: Server error 503"), waiting.map { it.text })
 
         // The servers work again, and fail anew after a song.
         waiting.clear()
@@ -263,10 +269,39 @@ class ServerOutageTest {
         (field("pluginServingProvider").get(null) as MutableMap<String, String>)[songs[0].url] = "source"
         field("pluginStreamReopened").set(null, songs[0].url to "source")
         listener().onPlayerError(answered(502))
+        afterTheLookForACopy { field("serverFailedFor").get(null) != null }
         fail(PluginHostError.AllProvidersFailed("stream", listOf(attempt("other", missing()))))
         assertEquals(songs[0].url, query)
         assertTrue(recovering())
         assertEquals(95_000L, SongPlayer.retryPositionFor(songs[0].url))
+    }
+
+    /** The sources are asked once no whole copy of the song was found, which another thread looks for. */
+    private fun afterTheLookForACopy(done: () -> Boolean) = repeat(200) {
+        if (done()) return
+        Thread.sleep(10)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** The beginning in the cache came from another file of the song; its source still has the song itself. */
+    @Test
+    fun anOutdatedBeginningDoesNotCostTheSongItsSource() {
+        playing(positionMs = 69_964L)
+        field("pluginStreamQuery").set(null, songs[0].url)
+        field("pluginStreamToken").setLong(null, token)
+        field("pluginStreamReopened").set(null, null)
+        @Suppress("UNCHECKED_CAST")
+        (field("pluginServingProvider").get(null) as MutableMap<String, String>)[songs[0].url] = "source"
+        @Suppress("UNCHECKED_CAST")
+        val leftOut = field("pluginFailedProviders").get(null) as MutableMap<String, MutableSet<String>>
+        leftOut.remove(songs[0].url)
+        val outdated = DeferredStreamDataSource.OutdatedCopyException("Stream for Song no longer matches the cached copy")
+        listener().onPlayerError(PlaybackException("Source error", outdated, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
+        afterTheLookForACopy { field("pluginStreamReopened").get(null) != null }
+        assertTrue("the source stays in use", leftOut[songs[0].url].isNullOrEmpty())
+        assertEquals("it is asked once more", songs[0].url to "source", field("pluginStreamReopened").get(null))
+        assertEquals("from the same moment", 69_964L, SongPlayer.retryPositionFor(songs[0].url))
+        field("pluginStreamReopened").set(null, null)
     }
 
     /** Songs that start and break off a moment later do not run through the queue. */

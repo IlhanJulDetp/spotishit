@@ -11,6 +11,7 @@
 package com.music.spotui.dj
 
 import android.content.Context
+import com.music.spotui.play.Reason
 import com.music.spotui.preview.ReelItem
 import com.music.spotui.preview.ReelTaste
 
@@ -46,6 +47,9 @@ class DjReelTaste private constructor(
 
     /** Long-time favourite songs, strongest first. */
     fun favouriteSeeds(count: Int): List<ReelSeed> = seeds(taste.topTracks(false, count))
+
+    /** That the listener plays the first artist of [song] often, or null when they do not. */
+    fun often(song: ReelSeed): Reason? = taste.often(DjTrack.leadOf(song.artist), song.artist.substringBefore(',').trim(), song.id)
 
     private fun seeds(stats: List<DjTaste.Stat>): List<ReelSeed> = stats.mapNotNull { s ->
         val track = taste.catalog?.get(s.key) ?: return@mapNotNull null
@@ -93,6 +97,7 @@ class DjReelTaste private constructor(
         val thumb = DjThumb(System.currentTimeMillis(), id, artist, false)
         engine.thumbs.add(thumb)
         DjStore.append(engine.store.file("thumbs.tsv"), thumb.line())
+        com.music.spotui.desk.DeskLink.setupChanged()
     }
 
     private fun DjTrack.toItem() = ReelItem(sid, title, artist, album, cover, durMs, explicit)

@@ -13,9 +13,15 @@ package com.music.spotui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.NavHostController
 import com.music.spotui.accounts.SpotifyAccountsActivity
+import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.extensions.AutomaticChecks
 import com.music.spotui.extensions.ExtensionEvent
 import com.music.spotui.extensions.ExtensionEvents
@@ -23,8 +29,10 @@ import com.music.spotui.extensions.ExtensionIssues
 import com.music.spotui.extensions.ExtensionStore
 import com.music.spotui.quality.SourceColors
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.SongSourcesSheet
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.openExtensionPage
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 import kotlinx.coroutines.flow.collectLatest
@@ -34,6 +42,8 @@ import kotlinx.coroutines.flow.filter
 @Composable
 internal fun WatchExtensions(store: ExtensionStore, navController: NavHostController) {
     val context = LocalContext.current
+    var sourcesOf by remember { mutableStateOf<SongsModel?>(null) }
+    sourcesOf?.let { song -> SongSourcesSheet(song, context, onDismiss = { sourcesOf = null }) }
     // Extensions that need the listener (a key, a sign-in, a check) mark the Home avatar and the
     // Extensions entry; the list follows the store's installed extensions. A browser check an
     // extension waits for is first run out of sight, so it is shown only if it needs the listener.
@@ -46,6 +56,11 @@ internal fun WatchExtensions(store: ExtensionStore, navController: NavHostContro
             ExtensionIssues.update(it.installed)
             SourceColors.updateInstalled(it.installed)
         }
+    }
+    // A result that ends while the app is away is renewed when it is opened before that.
+    LifecycleResumeEffect(store) {
+        AutomaticChecks.runDue(context, store.state.value.installed)
+        onPauseOrDispose { }
     }
     LaunchedEffect(store) {
         ExtensionEvents.events.filter {
@@ -66,8 +81,13 @@ internal fun WatchExtensions(store: ExtensionStore, navController: NavHostContro
                     }
                 }
 
-                ExtensionEvent.PlaybackUnavailable -> AppNotice.error(
-                    Lang.t("Couldn't play this track"),
+                // The sheet behind the button lists every source with what it says about the song.
+                is ExtensionEvent.PlaybackUnavailable -> AppNotice.show(
+                    event.reason.ifEmpty { Lang.t("Couldn't play this track") },
+                    AppNoticeKind.ERROR,
+                    if (event.song == null) AppNotice.LONG_MS else 8_000L,
+                    event.song?.let { Lang.t("Sources") },
+                    event.song?.let { song -> Runnable { sourcesOf = song } },
                 )
 
                 ExtensionEvent.NoSource -> AppNotice.show(
@@ -77,6 +97,15 @@ internal fun WatchExtensions(store: ExtensionStore, navController: NavHostContro
                     Lang.t("Extensions"),
                 ) {
                     navController.navigate(Routes.Extensions.route)
+                }
+
+                ExtensionEvent.SignedOut -> AppNotice.show(
+                    Lang.t(SpotifyAgain.SIGNED_OUT),
+                    AppNoticeKind.WARNING,
+                    8_000L,
+                    Lang.t("Log in"),
+                ) {
+                    SpotifyAgain.logIn()
                 }
 
                 ExtensionEvent.NoSourceOnDevice -> AppNotice.show(

@@ -42,12 +42,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.music.spotui.data.preferences.isSongLiked
 import com.music.spotui.di.SongPlayer
-import com.music.spotui.podcast.npv.EpisodeCaptions
 import com.music.spotui.podcast.npv.Transcript
 import com.music.spotui.stream.Controls
 import com.music.spotui.ui.components.ResilientArtworkImage
 import com.music.spotui.ui.components.songLight
 import com.music.spotui.ui.nowplaying.videoInWideWindow
+import com.music.spotui.ui.podcast.EpisodeCaptions
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.vibes.Art
 import com.music.spotui.vibes.ArtMotion
@@ -58,6 +58,7 @@ import com.music.spotui.vibes.Skip
 import com.music.spotui.vibes.Vibes
 import com.music.spotui.vibes.artGlow
 import com.music.spotui.vibes.artMotion
+import com.music.spotui.vibes.coverShadow
 import com.music.spotui.vibes.customizePart
 import com.music.spotui.vibes.outline
 import com.music.spotui.vibes.playEnter
@@ -170,9 +171,15 @@ internal fun PlayerArtwork(
     picture: MusicVideoMode.Active?,
     captions: Transcript?,
     modifier: Modifier,
+    /** What lies over a cover that fills the page; null for the card. */
+    filling: CoverRoom? = null,
 ) {
     val vibe = Vibes.current
     val style = PageStyles.current
+    if (filling != null) {
+        FillingArtwork(player, song, covers, filling, style.coverFade, alpha, vibe.art, picture, captions, modifier)
+        return
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -255,9 +262,6 @@ private fun CoverShadow(covers: PlayerCovers, page: Int, room: PlayerRoom, art: 
             .padding(room.coverPadding)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .artMotion(covers.motion, art)
-            .graphicsLayer {
-                shape = outline
-                shadowElevation = 28.dp.toPx() * (1f - 4f * abs(covers.away(page))).coerceIn(0f, 1f)
-            },
+            .coverShadow(outline) { (1f - 4f * abs(covers.away(page))).coerceIn(0f, 1f) },
     )
 }

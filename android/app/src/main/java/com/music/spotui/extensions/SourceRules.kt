@@ -17,9 +17,10 @@ import com.music.spotui.plugin.host.dispatch.PluginDispatcher
  * The listener's choices for how the source orders are followed, stored in the private
  * preferences `spotishit_source_rules`:
  *
- * - Follow my order exactly: a tap asks the sources strictly one after another
- *   ([PluginDispatcher.strictOrder]). Off by default, so a tap may start a lower source that
- *   already holds the song on the phone, and asks the next source as well after 2 s.
+ * - Follow my order exactly: a tap plays the first source of the order that has the song
+ *   ([PluginDispatcher.strictOrder]); the next one is asked in advance, but waits for its turn. Off
+ *   by default, so a tap may start a lower source that already holds the song on the phone or
+ *   answers sooner.
  * - Find the best quality, for downloads only: every lossless source of the Lossless download
  *   order is asked and the best file is kept (the download search of
  *   [com.music.spotui.stream.PluginProviderBridge]). Off by default, because it takes longer.
@@ -33,6 +34,7 @@ object SourceRules {
     /** The removed best-quality choice for playback; cleared when the download choice is saved. */
     private const val OLD_BEST_PLAY = "best_quality_play"
     private const val BEST_DOWNLOAD = "best_quality_download"
+    private const val ATMOS = "dolby_atmos"
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -44,6 +46,16 @@ object SourceRules {
     @JvmStatic
     fun setStrict(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(STRICT, on).apply()
+    }
+
+    /** True when a song plays in Dolby Atmos at Lossless if a source has it that way. */
+    @JvmStatic
+    fun atmos(context: Context): Boolean = prefs(context).getBoolean(ATMOS, false)
+
+    /** Saves the Dolby Atmos choice. */
+    @JvmStatic
+    fun setAtmos(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(ATMOS, on).apply()
     }
 
     /** True when Lossless downloads ask every lossless source and keep the best file. */

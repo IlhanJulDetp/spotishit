@@ -24,6 +24,7 @@ import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyPlaybackContext
 import com.music.spotui.play.LocalShuffle
+import com.music.spotui.stream.PlaybackQueue
 import com.music.spotui.tvsync.PairedTv
 import com.music.spotui.tvsync.TvCast
 import java.util.concurrent.CopyOnWriteArrayList
@@ -176,6 +177,60 @@ class RemoteFollowTest {
         assertEquals(listOf("pause", "resume", "seek_to", "skip_prev", "skip_next"), sent.map { it.first })
         assertEquals(90_000L, sent[2].second["value"])
         assertEquals("", SongPlayer.currentRequest)
+    }
+
+    /**
+     * The report: a song chosen here went back to the one before at once. A list that the desktop made
+     * itself has no address that Spotify knows, and an entry of it is only found by its own id.
+     */
+    @Test
+    fun aSongOfAListThatTheDesktopMadeIsChosenByItsEntry() {
+        fun playing(song: SongsModel, before: List<SongsModel>, after: List<SongsModel>, ids: Boolean = true) = RemotePlayback(
+            desk, "Desk", "Computer",
+            ClusterPlayer(
+                song.url, "spotify:internal:spotishit:room", true, 60_000L, System.currentTimeMillis(), 200_000L, false, before.map { it.url }, after.map { it.url },
+                previousUids = before.map { if (ids) "entry${it.id}" else "" }, nextUids = after.map { if (ids) "entry${it.id}" else "" },
+            ),
+        )
+        fun entry(song: SongsModel) = mapOf("track" to com.music.spotui.connect.protocol.JsonCodec.obj("uri" to song.url, "uid" to "entry${song.id}"))
+        follow(playing(b, listOf(old), listOf(c, d))) { state.queue.value == all }
+        SongPlayer.playSong(d.url, context)
+        await { sent.size == 1 }
+        assertEquals("skip_next" to entry(d), sent[0])
+        follow(playing(d, listOf(old, b, c), emptyList())) { state.songId.value == d.id }
+        SongPlayer.playSong(old.url, context)
+        await { sent.size == 2 }
+        assertEquals("skip_prev" to entry(old), sent[1])
+
+        // Without entry ids the songs of the list go along.
+        follow(playing(old, emptyList(), listOf(b, c, d), ids = false)) { state.songId.value == old.id }
+        SongPlayer.playSong(c.url, context)
+        await { sent.size == 3 }
+        assertEquals("play", sent[2].first)
+        val sentList = JSONObject(com.music.spotui.connect.protocol.JsonCodec.stringify(com.music.spotui.connect.protocol.JsonCodec.obj(*sent[2].second.toList().toTypedArray())))
+        assertEquals(4, sentList.getJSONObject("context").getJSONArray("pages").getJSONObject(0).getJSONArray("tracks").length())
+        assertEquals(c.url, sentList.getJSONObject("options").getJSONObject("skip_to").getString("track_uri"))
+        assertEquals("nothing started on the phone", "", SongPlayer.currentRequest)
+    }
+
+    /** The report (#49): a song added here waited on the phone, while the desktop went on with its list. */
+    @Test
+    fun aSongAddedToTheQueueIsSentToTheDesktop() {
+        followDesktop()
+        assertTrue(PlaybackQueue.enqueue(state, old))
+        assertEquals(2, PlaybackQueue.enqueueAll(state, listOf(b, song(9, "own file"), d)))
+        PlaybackQueue.playNext(state, listOf(old), false)
+        assertFalse("nothing to send", PlaybackQueue.enqueue(state, song(9, "own file")))
+        await { sent.size == 4 }
+        assertEquals(List(4) { "add_to_queue" }, sent.map { it.first })
+        assertEquals(
+            listOf(old, b, d, old).map { com.music.spotui.connect.protocol.JsonCodec.obj("uri" to it.url) },
+            sent.map { it.second["track"] },
+        )
+        assertEquals("the list shown is the desktop's", listOf(b, c, d), state.queue.value)
+
+        follow(playback(c, next = listOf(old, d))) { state.queue.value == listOf(c, old, d) }
+        assertEquals(listOf(c, old, d), state.queue.value)
     }
 
     /** A state from before a command does not show the old state again, a refused command does. */

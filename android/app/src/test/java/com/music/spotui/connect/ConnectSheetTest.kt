@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.music.spotui.cast.CastDevice
 import com.music.spotui.cast.CastChannel
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.runLeftoverComposeWork
 import com.music.spotui.ui.PageRendererGoneTest
 import java.time.Duration
@@ -52,9 +53,9 @@ class ConnectSheetTest {
     @Test
     fun theSheetNamesTheOutputsAndNothingElse() = show(devices) { sheet, nodes ->
         val texts = nodes.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-        assertEquals(listOf("Connect", "This phone", "Laptop", "Living Room", "Kitchen", "Locked", "Bedroom"), texts)
-        // Half of the screen holds this phone and five other outputs, so nothing has to be scrolled.
-        assertTrue("height ${sheet.height}", sheet.height <= 891 * 2.625f / 2)
+        assertEquals(listOf("Connect", "This phone", "Laptop", "Living Room", "Kitchen", "Locked", "Bedroom", "Listen together"), texts)
+        // Half of the screen holds this phone, five other outputs, and Listen together without scrolling.
+        assertTrue("height ${sheet.height}", sheet.height <= 891 * 2.625f * 0.58f)
     }
 
     @Test
@@ -89,6 +90,9 @@ class ConnectSheetTest {
 
     private fun show(devices: List<ConnectDevice>, check: (View, List<SemanticsNode>) -> Unit) {
         runLeftoverComposeWork()
+        // The sheet also says when Spotify refused a login, which a test before this one may have left behind.
+        SpotifyTokenProvider.beginSessionChange()
+        SpotifyTokenProvider.endSessionChange()
         val controller = Robolectric.buildActivity(PageRendererGoneTest.PictureActivity::class.java).setup()
         val picker = ConnectPicker(controller.get()) {}
         picker.show(devices)

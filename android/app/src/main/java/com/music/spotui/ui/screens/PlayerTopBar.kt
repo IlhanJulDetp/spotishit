@@ -11,15 +11,18 @@
 
 package com.music.spotui.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
@@ -30,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +45,7 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.PlayerContextLink
 import com.music.spotui.ui.nowplaying.ResizeButton
+import com.music.spotui.vibes.vibePress
 
 /** The top line of Now Playing: close, the list or show the song plays from, and the menu. */
 @Composable
@@ -135,5 +141,23 @@ fun PlayerTopBar(
                     ) { onMenuClick() },
                 contentDescription = "More options")
         }
+    }
+}
+
+/** The top line of Now Playing as a handle, which closes the page; the menu is beside the title then. */
+@Composable
+internal fun PlayerHandle(onClose: () -> Unit, resizable: Boolean, topRoom: androidx.compose.ui.unit.Dp) {
+    val close = Lang.t("Close")
+    val press = remember { MutableInteractionSource() }
+    Box(Modifier.fillMaxWidth().padding(top = topRoom), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .vibePress(press)
+                .size(width = 128.dp, height = 44.dp)
+                .semantics { contentDescription = close }
+                .clickable(interactionSource = press, indication = null, role = Role.Button, onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size(width = 38.dp, height = 5.dp).background(Color.White.copy(alpha = 0.5f), CircleShape)) }
+        if (resizable) ResizeButton(Modifier.align(Alignment.CenterStart).padding(start = 16.dp))
     }
 }

@@ -16,6 +16,7 @@ import com.music.spotui.data.api.SpotifySession
 import com.music.spotui.data.preferences.setWifiQuality
 import com.music.spotui.data.preferences.getWifiQuality
 import com.music.spotui.data.preferences.StreamQuality
+import com.music.spotui.di.SessionStartup
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -63,8 +64,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.connect.ConnectManager
 import com.music.spotui.data.entity.AccountModel
+import com.music.spotui.extensions.LosslessSources
+import com.music.spotui.extensions.SourceRules
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugins.SpotishitPlugins
+import com.music.spotui.room.RoomWords
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.PluginRoutes
 import com.music.spotui.stream.QualityOrder
@@ -110,6 +114,7 @@ internal fun TvSettingsScreen(
     onBack: () -> Unit,
     onOpenPairing: () -> Unit,
     onLoggedOut: () -> Unit,
+    onOpenJam: () -> Unit = {},
     accountScope: com.music.spotui.data.api.HomeCache.Scope? = null,
 ) {
     val context = LocalContext.current
@@ -295,6 +300,7 @@ internal fun TvSettingsScreen(
                                 TvFocusPill(
                                     label = "Unpair",
                                     onClick = {
+                                        SessionStartup.forget(context)
                                         TvSyncStore.savePairedPhone(context, null)
                                         PhoneDownloadCatalog.clear(context)
                                         statusBanner = "Phone unpaired."
@@ -364,7 +370,7 @@ internal fun TvSettingsScreen(
                                 },
                             )
                         }
-                        val tier = remember(wifiQuality) { PluginRoutes.playbackTier(context) }
+                        val tier = remember(wifiQuality) { QualityOrder.currentTier(context, downloads = false) }
                         var rows by remember(refreshTick, tier) { mutableStateOf(QualityOrder.rows(context, false, tier)) }
                         val bundles = remember(refreshTick) { SpotishitPlugins.host?.bundleRepository?.listInstalled().orEmpty() }
                         val orpheon = remember(refreshTick) { OrpheonRuntime.installedPackages() }
@@ -464,6 +470,18 @@ internal fun TvSettingsScreen(
                                 )
                             }
                         }
+                        if (wifiQuality == StreamQuality.LOSSLESS) {
+                            var atmos by remember { mutableStateOf(SourceRules.atmos(context)) }
+                            TvSettingsToggleRow(
+                                title = "Dolby Atmos",
+                                subtitle = if (LosslessSources.anyAtmos()) "" else "No extension has it yet",
+                                checked = atmos,
+                                onToggle = {
+                                    atmos = !atmos
+                                    SourceRules.setAtmos(context, atmos)
+                                },
+                            )
+                        }
                         Text("Storage on this TV", color = ZiroTextSecondary, fontSize = 14.sp)
                         Text(
                             "Artwork and pages are kept so screens open at once; tracks streamed from your phone are kept as space allows.",
@@ -489,6 +507,7 @@ internal fun TvSettingsScreen(
                                 )
                             }
                         }
+                        TvFocusPill(label = RoomWords.title(), onClick = onOpenJam)
                         TvSettingsToggleRow(
                             title = "Spotify Connect",
                             subtitle = "Show this TV in Spotify Connect so you can control playback from your phone.",
@@ -536,6 +555,7 @@ internal fun TvSettingsScreen(
                                     if (tvSignOut(context, expected) == null) {
                                         statusBanner = "The account changed, or Log out could not be finished. Check the account and try again."
                                     } else {
+                                        SessionStartup.forget(context)
                                         TvSyncStore.savePairedPhone(context, null)
                                         PhoneDownloadCatalog.clear(context)
                                         onLoggedOut()

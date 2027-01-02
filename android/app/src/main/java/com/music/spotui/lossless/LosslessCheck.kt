@@ -28,6 +28,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.spotui.cache.PlaybackCache
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.extensions.VerifiedQuality
 import com.music.spotui.threads.Workers
 import java.io.File
 import java.io.FileInputStream
@@ -281,6 +282,7 @@ object LosslessCheck {
         }
         val format = trackFormat(player)
         if (format != null && !supported(format)) {
+            if (format.sampleMimeType == MimeTypes.AUDIO_E_AC3_JOC) identify(player, format)?.let { VerifiedQuality.noteAtmos(it.key) }
             clearCurrent()
             return
         }
@@ -752,6 +754,7 @@ object LosslessCheck {
     private fun remember(context: Context, keys: List<String>, entry: Entry) {
         if (keys.isEmpty()) return
         synchronized(results) { keys.forEach { results[it] = entry } }
+        keys.forEach { VerifiedQuality.note(it, entry.verdict.kind) }
         // The snapshot is taken on the worker after the stored results were read, so an early
         // result cannot replace the file with a shorter list.
         worker.execute {
@@ -783,6 +786,7 @@ object LosslessCheck {
                     // A result found since the app started is newer than the stored one.
                     for ((key, entry) in stored) if (!results.containsKey(key)) results[key] = entry
                 }
+                for ((key, entry) in stored) VerifiedQuality.note(key, entry.verdict.kind)
             }.onFailure { Log.w(TAG, "stored results could not be read: ${it.message}") }
         } finally {
             loaded = true

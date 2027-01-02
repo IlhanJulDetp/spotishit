@@ -86,11 +86,10 @@ internal class BundleListing(
             hostAccounts = plugin.hostAccounts.ifEmpty { entry?.hostAccounts.orEmpty() },
             origin = entry?.origin ?: bundle?.manifest?.origin,
             category = entry?.category ?: bundle?.manifest?.category,
-            lossless = ProviderDefaults.returnsLossless(
-                plugin.pluginId,
-                bundle?.manifest?.lossless ?: plugin.declaresLossless ?: entry?.lossless,
-            ),
+            lossless = ProviderDefaults.listedLossless(plugin.pluginId),
+            keepsFailing = host.dispatcher.sourceTimings?.keepsFailing(plugin.pluginId) == true,
             browserCheck = AutomaticChecks.applies(plugin),
+            browserCheckPassed = AutomaticChecks.applies(plugin) && host.reportsSignedIn(plugin.pluginId) == true,
             setup = setup,
             setupNeeded = setupNeeded,
             // Only a browser check that was not accepted needs the listener; an extension whose

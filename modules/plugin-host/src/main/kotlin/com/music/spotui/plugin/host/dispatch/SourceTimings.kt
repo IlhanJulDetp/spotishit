@@ -128,6 +128,33 @@ class SourceTimings(
     }
 
     /**
+     * True when [providerId] has failed at nearly everything for days, although the connection was
+     * fine: at least [BROKEN_FAILURES] failures, over at least [BROKEN_SPAN_MS], no song at all, and
+     * other sources served [BROKEN_OTHERS_SERVED] songs in the same time. "Not found" is no failure.
+     */
+    fun keepsFailing(providerId: String): Boolean = synchronized(lock) {
+        load()
+        val own = listOf(true, false).flatMap { fresh(samples[key(providerId, it)].orEmpty()) }
+        if (own.any { it.outcome in STREAMS }) return false
+        val failures = own.filter { it.outcome == Outcome.FAILED }.map { it.atMs }
+        if (failures.size < BROKEN_FAILURES || failures.size < own.count { it.outcome == Outcome.MISSING }) return false
+        val from = failures.min()
+        val to = failures.max()
+        if (to - from < BROKEN_SPAN_MS) return false
+        val ownKeys = setOf(key(providerId, true), key(providerId, false))
+        return samples.filterKeys { it !in ownKeys }.values
+            .sumOf { list -> list.count { it.outcome == Outcome.SERVED && it.atMs in from..to } } >= BROKEN_OTHERS_SERVED
+    }
+
+    /** True when the last thing that [providerId] did, apart from lookups that another source ended, was to serve a song. */
+    fun worksNow(providerId: String): Boolean = synchronized(lock) {
+        load()
+        listOf(true, false).flatMap { fresh(samples[key(providerId, it)].orEmpty()) }
+            .filter { it.outcome in STREAMS || it.outcome == Outcome.FAILED }
+            .maxByOrNull { it.atMs }?.outcome in STREAMS
+    }
+
+    /**
      * True when the other sources served at least [PASSED_OVER_SONGS] songs since [providerId] last
      * served one or was needed for one ([noteNeeded]). For a source that is not the first in the
      * order this means that it is not needed: what it prepares ahead of time is never played.
@@ -149,12 +176,15 @@ class SourceTimings(
         synchronized(lock) { neededAt[key(providerId, lossless)] = clock() }
     }
 
-    /** Removes the lookups of [providerId] that ended with "not found"; the others stay. */
+    /**
+     * Removes the lookups of [providerId] that gave no song, after something about the source
+     * changed (an update, a sign-in, its settings). The others stay.
+     */
     fun forgetRefusals(providerId: String) {
         synchronized(lock) {
             load()
             for (lossless in listOf(true, false)) {
-                samples[key(providerId, lossless)]?.removeAll { it.outcome == Outcome.MISSING }
+                samples[key(providerId, lossless)]?.removeAll { it.outcome == Outcome.MISSING || it.outcome == Outcome.FAILED }
             }
         }
         _revision.value = _revision.value + 1
@@ -234,6 +264,11 @@ class SourceTimings(
 
         /** Songs a source did not have, without one it had, after which it counts as serving nothing. */
         const val SILENT_LOOKUPS: Int = 30
+
+        /** What [keepsFailing] asks for: failures, the time they spread over, and songs of other sources meanwhile. */
+        const val BROKEN_FAILURES: Int = 30
+        const val BROKEN_SPAN_MS: Long = 3L * 24 * 60 * 60 * 1000
+        const val BROKEN_OTHERS_SERVED: Int = 15
 
         /** Songs served by other sources, without one of its own, after which a source counts as not needed. */
         const val PASSED_OVER_SONGS: Int = 30

@@ -92,8 +92,8 @@ class SmallDefectsTest {
         var threw = false
         try {
             ds.open(DataSpec(Uri.parse("https://example.com/a.flac")))
-        } catch (_: DeferredStreamDataSource.SourceUnavailableException) {
-            threw = true
+        } catch (error: DeferredStreamDataSource.SourceUnavailableException) {
+            threw = DeferredStreamDataSource.isOutdatedCopy(java.io.IOException(error))
         }
         assertTrue(threw)
         assertTrue(mismatchCalled.get())

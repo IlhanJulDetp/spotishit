@@ -13,6 +13,7 @@ package com.music.spotui.stream
 import android.content.Context
 import com.metrolist.spotify.SpotifyLocalFile
 import com.music.spotui.additions.EngineSongs
+import com.music.spotui.cache.PlaybackCache
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.StreamQuality
 import com.music.spotui.data.preferences.currentStreamingQuality
@@ -21,7 +22,10 @@ import com.music.spotui.local.PlaylistFiles
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.api.v1.TrackDescriptor
+import com.music.spotui.extensions.LosslessSources
+import com.music.spotui.extensions.SourceRules
 import com.music.spotui.plugin.host.PluginHost
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.BuiltInProvider
 import com.music.spotui.plugin.host.registry.ProviderCapability
 import com.music.spotui.plugin.host.registry.ProviderDefaults
@@ -160,13 +164,13 @@ object PluginRoutes {
     }
 
     /**
-     * Whether Direct is likely to be asked for a song soon: it works on this device, and it is the
-     * first source in the order or started a song lately. Its sign-in is prepared ahead only then,
-     * because the preparation runs a web page in a process of its own.
+     * Whether Direct is likely to be asked for a song soon: it is the first source in the order or
+     * started a song lately. Its sign-in is prepared ahead only then, because the preparation runs
+     * a web page in a process of its own.
      */
     @JvmStatic
     fun directExpected(context: Context): Boolean =
-        host() != null && !DirectDeviceVerdict.unavailable(context) &&
+        host() != null &&
             (DirectDeviceVerdict.usedLately(context) || sourceRows(context).firstOrNull()?.providerId == ProviderDefaults.DIRECT_ID)
 
     /**
@@ -175,9 +179,11 @@ object PluginRoutes {
      * ignores these switches.
      */
     fun switchedOffFor(context: Context, song: SongsModel): Set<String> {
-        val off = sourceRows(context).filter { row -> !Tune.allow(context, song, row.kind) }.map { it.providerId }.toSet()
-        // Direct counts as switched off on a device whose DRM module the license service refuses.
-        return if (DirectDeviceVerdict.unavailable(context)) off + ProviderDefaults.DIRECT_ID else off
+        // Only switches that are off count here. A pin is followed separately; when the pinned
+        // source gives way, the other sources are asked in the automatic order.
+        val wifi = Tune.wifi(context)
+        return sourceRows(context).filter { row -> !Tune.sourceEnabled(context, wifi, row.kind) }
+            .map { it.providerId }.toSet()
     }
 
     /**
@@ -265,6 +271,7 @@ object PluginRoutes {
         }
         for (row in orpheon) rows[row.providerId] = row
         for (added in addedSources(ProviderCapability.STREAM)) {
+            if (!added.supportsQuality(tier)) continue
             rows[added.providerId] = SourceRow(
                 added.providerId, added.providerId, added.displayName, builtIn = false, priority = added.defaultPriority,
             )
@@ -276,9 +283,10 @@ object PluginRoutes {
         // At Data saver a source without small versions is asked after the ones that have them.
         val large = if (tier != PluginContract.Quality.DATA_SAVER) emptySet() else
             candidates.filterNot(host.registry::servesSmallVersions).mapTo(HashSet()) { it.id }
-        val rank = host.orderingStore.getPreferredOrder(ProviderCapability.STREAM, tier).orEmpty()
-            .filterNot { it in unasked }
-            .withIndex().associate { it.value to it.index }
+        // The saved order alone can name Direct before a lossless source that a tap asks first.
+        val playOrder = host.registry.streamOrder(tier, includeCoolingDown = true).map { it.id }
+        val rank = (playOrder + host.orderingStore.getPreferredOrder(ProviderCapability.STREAM, tier).orEmpty().filterNot { it in unasked })
+            .distinct().withIndex().associate { it.value to it.index }
         return rows.values.sortedWith(
             compareBy<SourceRow> { if (it.providerId in large) 1 else 0 }
                 .thenBy { rank[it.providerId] ?: Int.MAX_VALUE }
@@ -298,8 +306,15 @@ object PluginRoutes {
         StreamQuality.LOSSLESS -> PluginContract.Quality.LOSSLESS
     }
 
-    /** The playback tier for the current network, from the Media quality setting. */
-    fun playbackTier(context: Context): String = tierFor(currentStreamingQuality(context))
+    /**
+     * The playback tier for the current network, from the Media quality setting. At Lossless it is
+     * Dolby Atmos while the listener wants that and an installed source has it.
+     */
+    fun playbackTier(context: Context): String {
+        val tier = tierFor(currentStreamingQuality(context))
+        val atmos = tier == PluginContract.Quality.LOSSLESS && SourceRules.atmos(context) && LosslessSources.anyAtmos()
+        return if (atmos) PluginContract.Quality.ATMOS else tier
+    }
 
     /** The download tier, from the Download quality setting. */
     fun downloadTier(context: Context): String = tierFor(getDownloadQuality(context))
@@ -349,7 +364,13 @@ object PluginRoutes {
      * Builds the track descriptor the host dispatches on. The track ID is the song's queue URL,
      * which is also the query the player uses, so a built-in provider can find the request.
      */
-    fun descriptor(song: SongsModel, tier: String, pinned: Boolean): TrackDescriptor = TrackDescriptor(
+    fun descriptor(song: SongsModel, tier: String, pinned: Boolean): TrackDescriptor {
+        val track = described(song, tier, pinned)
+        val stated = LyricsProviders.cachedExplicit(song.spotifyTrackId) ?: return track
+        return RecordingIdentity.stating(track, track.explicitTrack || stated)
+    }
+
+    private fun described(song: SongsModel, tier: String, pinned: Boolean): TrackDescriptor = TrackDescriptor(
         spotishitTrackId = song.url,
         spotifyTrackId = song.spotifyTrackId.takeIf { it.isNotBlank() },
         isrc = song.spotifyTrackId.takeIf { it.isNotBlank() }?.let(LyricsProviders::cachedIsrc),
@@ -357,22 +378,26 @@ object PluginRoutes {
         artists = listOf(song.singer).filter { it.isNotBlank() },
         album = song.album.takeIf { it.isNotBlank() },
         durationMs = song.durationMs.coerceAtLeast(0).toLong(),
+        explicitTrack = PlaybackCache.isExplicit(song.spotifyTrackId, song.explicit),
         uri = song.url.takeIf { it.startsWith("spotify:") && !SpotifyLocalFile.isAddress(it) } ?: EngineSongs.sourceAddress(song.url),
         preferredQuality = tier,
         pinned = pinned,
     )
 
     /**
-     * Fills the ISRC and duration the host needs for matching, from the Spotify metadata that the
-     * app already reads for lyrics. Returns null when the track has no Spotify ID or the lookup has
-     * no values. Values already on the descriptor are kept.
+     * Fills the ISRC, duration and explicit state the host needs for matching, from the Spotify
+     * metadata that the app already reads for lyrics. Returns null when the track has no Spotify ID
+     * or the lookup has no values. Values already on the descriptor are kept, and a track that is
+     * described as explicit stays so.
      */
     fun resolveIdentity(track: TrackDescriptor): TrackDescriptor? {
         val id = track.spotifyTrackId ?: return null
         val values = LyricsProviders.identity(id) ?: return null
         val isrc = values.getOrNull(0) ?: track.isrc
         val duration = if (track.durationMs > 0L) track.durationMs else values.getOrNull(1)?.toLongOrNull() ?: 0L
-        return track.copy(isrc = isrc, durationMs = duration)
+        val completed = track.copy(isrc = isrc, durationMs = duration)
+        val stated = values.getOrNull(2)?.toBooleanStrictOrNull() ?: return completed
+        return RecordingIdentity.stating(completed, track.explicitTrack || stated)
     }
 
     /**
@@ -391,10 +416,23 @@ object PluginRoutes {
         redownloads[url] = providerId.orEmpty()
     }
 
-    /** Clears the mark set by [beginRedownload]. */
+    /** Clears the marks set by [beginRedownload] and [beginMatch]. */
     fun endRedownload(url: String) {
         redownloads.remove(url)
+        matches.remove(url)
     }
+
+    /** The recordings that the listener picked for songs being downloaded, by the address of the song. */
+    private val matches = ConcurrentHashMap<String, SongsModel>()
+
+    /** Like [beginRedownload], with the recording [match], which the listener picked, as the file of the song. */
+    fun beginMatch(url: String, match: SongsModel) {
+        beginRedownload(url, null)
+        matches[url] = match
+    }
+
+    /** The recording that the listener picked for the download of the song with address [url], or null. */
+    fun matchFor(url: String): SongsModel? = matches[url]
 
     /** True while the song with address [url] is being downloaded again (see [beginRedownload]). */
     fun isRedownload(url: String?): Boolean = url != null && redownloads.containsKey(url)

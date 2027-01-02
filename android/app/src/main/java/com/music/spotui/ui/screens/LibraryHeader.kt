@@ -53,6 +53,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,9 +79,11 @@ import com.bumptech.glide.integration.compose.GlideImage
 import com.bumptech.glide.integration.compose.placeholder
 import com.music.spotui.R
 import com.music.spotui.data.entity.AccountModel
+import com.music.spotui.play.PrivateSession
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.ArtworkSkeleton
+import com.music.spotui.ui.components.IncognitoMark
 import com.music.spotui.ui.components.LeanArtwork
 import com.music.spotui.ui.components.artworkSkeleton
 import com.music.spotui.ui.components.themedBackground
@@ -205,34 +209,7 @@ internal fun LibraryHeader(
             )
         } else {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                AnimatedPressable(
-                    onClick = onOpenAccount,
-                    label = "Open account menu",
-                    shape = CircleShape,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(5.dp)
-                            .border(1.dp, ZiroOutline.copy(alpha = 0.56f), CircleShape)
-                            .padding(2.dp)
-                            .clip(CircleShape)
-                            .themedBackground(ZiroSurfaceRaised, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (account.imageUrl.isNotBlank()) {
-                            AccountAvatar(account.imageUrl, 34.dp)
-                        } else {
-                            Icon(
-                                Icons.Default.Person,
-                                contentDescription = null,
-                                modifier = Modifier.size(21.dp),
-                                tint = ZiroTextPrimary,
-                            )
-                        }
-                    }
-                }
+                LibraryAccountButton(account, onOpenAccount)
                 if (titleStyle == LibraryTitle.LARGE) {
                     Spacer(Modifier.weight(1f))
                 } else {
@@ -275,6 +252,42 @@ internal fun LibraryHeader(
         exit = fadeOut(tween(120)) + shrinkVertically(tween(220)),
     ) {
         LibraryTitleText(LibraryTitle.LARGE, Lang.t("Your Library"), Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, bottom = 10.dp), libraryTitleSize(LibraryTitle.LARGE), plain = colour)
+    }
+}
+
+/** The picture of the account, which opens its menu. */
+@Composable
+internal fun LibraryAccountButton(account: AccountModel, onOpenAccount: () -> Unit) {
+    AnimatedPressable(
+        onClick = onOpenAccount,
+        label = "Open account menu",
+        shape = CircleShape,
+        modifier = Modifier.size(48.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(5.dp)
+                .border(1.dp, ZiroOutline.copy(alpha = 0.56f), CircleShape)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .themedBackground(ZiroSurfaceRaised, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val incognito by PrivateSession.state.collectAsState()
+            if (incognito) {
+                IncognitoMark(34.dp)
+            } else if (account.imageUrl.isNotBlank()) {
+                AccountAvatar(account.imageUrl, 34.dp)
+            } else {
+                Icon(
+                    Icons.Default.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(21.dp),
+                    tint = ZiroTextPrimary,
+                )
+            }
+        }
     }
 }
 

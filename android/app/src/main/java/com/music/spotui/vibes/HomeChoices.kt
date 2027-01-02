@@ -93,6 +93,7 @@ internal fun LayoutChoices(editor: Editor, palette: IntArray) {
     // An arrangement of the listener's own is the first picture, so the row always shows the one in use.
     val ready = HomeModules.PRESETS
     val pages = if (ready.any { it.arrangement == arrangement }) ready else listOf(HomeModules.Preset("Yours", arrangement)) + ready
+    StructureChoices(editor, palette)
     Section(editor, "Layout")
     ChoiceRow(pages, initial = pages.indexOfFirst { it.arrangement == arrangement }.coerceAtLeast(0)) { page ->
         ChoiceTile(

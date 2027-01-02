@@ -12,9 +12,12 @@
 package com.music.spotui.di
 
 import androidx.media3.common.C
+import com.music.spotui.cache.DeferredStreamDataSource
 import java.io.IOException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Checks how often an extension stream is retried after its server answers with an error. */
@@ -25,6 +28,14 @@ class ExtensionStreamRetryPolicyTest {
         assertEquals(ExtensionStreamRetryPolicy.RETRY_AFTER_SERVER_ERROR_MS, ExtensionStreamRetryPolicy.retryDelayMs(502, 1))
         assertEquals(C.TIME_UNSET, ExtensionStreamRetryPolicy.retryDelayMs(502, 2))
         assertEquals(C.TIME_UNSET, ExtensionStreamRetryPolicy.retryDelayMs(403, 3))
+    }
+
+    /** Asking five times gave five times the same answer, and five seconds of silence. */
+    @Test
+    fun aBeginningOfAnotherFileIsNotTriedAgain() {
+        val outdated = DeferredStreamDataSource.OutdatedCopyException("Stream for Song no longer matches the cached copy")
+        assertTrue(DeferredStreamDataSource.isOutdatedCopy(IOException(outdated)))
+        assertFalse(DeferredStreamDataSource.isOutdatedCopy(DeferredStreamDataSource.SourceUnavailableException("No stream")))
     }
 
     @Test

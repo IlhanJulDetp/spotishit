@@ -156,6 +156,23 @@ Manifest `CAPABILITIES` tokens map 1:1 to bit flags in `PluginContract.Capabilit
 3. **Unapproved plugins are never bound.** They appear in **Settings → Plugins** in a *Pending approval* state showing package name, developer-declared capabilities, and signing fingerprint.
 4. Once approved (and enabled), Spotishit binds the service (`BIND_AUTO_CREATE`), verifies `ISpotishitPlugin.getPluginInfo(HOST_API_VERSION)`, calls `initialize(hostConfig, hostCallback)`, and caches sub-interface binders (`IMediaSourcePlugin`, `IDownloadProvider`, `ILyricsProvider`, `IConnectPlugin`, `IPluginSettingsProvider`, and from API 1.5 `IRadioProvider`) matching declared capabilities.
 
+### 3.6 Script Packages in Public Repositories
+
+The extension store also lists script packages (Orpheon packages) that their developers publish themselves. No registration with Spotishit is needed:
+
+1. A public repository on GitHub, GitLab or Codeberg has the topic `myspoti-extension` and a `manifest.json` in its root, beside the script and the icon that the manifest names. On GitHub the store also finds repositories without the topic that have such a manifest and name Orpheon or MySpoti, or call themselves an extension for Revera or Spotishit; the topic is the quickest and surest way. Repositories that are templates are left out. An open store searches again after ten minutes and reads only the repositories that have changed; every six hours it reads all of them.
+2. With releases, the newest release is offered: its attached `extension.zip` when there is one, otherwise the files at its tag. Without releases, the files of the default branch are offered.
+3. A new version needs a higher `versionCode` in the manifest. Installed copies are updated from the repository they came from, once a day. A version that asks for more actions or more hosts than the installed one is shown to the listener first.
+4. The manifest can name a wide picture with `banner`, such as `"banner": "banner.png"`, a file of the repository. The store shows it behind the extension; without one it paints a haze in the colours of the icon. Extensions of the signed catalog use their first `screenshots` entry the same way.
+5. A repository without changes for 18 months is left out, and so are the entries of the [shared block list](https://github.com/kota-zo/myspoti-extensions). Use an id of your own: packages made from the same template can share one, and only one of them can be installed. The store lists each of them when their names differ; of several with the same id and name it lists the one with most stars, an original before its forks. The signed catalog of Spotishit comes before all of them.
+
+6. `"atmos": true` in the manifest says that the extension returns Dolby Atmos (E-AC-3 with Joint Object Coding) for songs that have it. Only such extensions are asked for that quality; the others are asked for their best stereo audio at once.
+7. An extension is listed for Lossless, Hi-Res or Dolby Atmos once the app has verified three different songs of it in that quality on the device, or when three devices that take part in Top charts report it. Lossless and Hi-Res are measured from the decoded audio, Dolby Atmos from the stream itself.
+
+These packages are marked as unverified, and the install sheet names the repository, what the package adds and the sites it can reach. The same sheet appears for an address that the listener types and for a `.zip` file.
+
+The store shows how often each extension is used: the installs that Spotishit counts for Top charts, the stars of the repository, and, for GitHub, how often the packages of its releases were downloaded. GitHub is asked for the downloads only when the page of an extension is opened, at most once a day.
+
 ---
 
 ## 4. Permissions and Trust Model
@@ -405,7 +422,14 @@ Current host playback state pushed to subscribed `IPlaybackObserver` plugins and
 - `int pauseReason` (`0=NONE`, `1=USER`, `2=AUDIO_FOCUS_LOSS`, `3=END_OF_QUEUE`, `4=ERROR`, `5=BECAME_NOISY`)
 - `String contextUri` (nullable, carried under `CONTEXT_URI`)
 
-The player supplies the pause reason and context URI. The host publishes changes to opted-in observers.
+The track's extras name the cover in `ALBUM_ART_URL` when it has an address on the web. The pause reason and the context URI are optional; a host that does not know them leaves them at their defaults.
+
+**Listening to playback** (for example for a presence display or a play count service). Declare the capability `playback_observer` and call `registerPlaybackObserver` in `onInitialize`:
+
+- The host connects every enabled extension with this capability when a song starts, also one that offers nothing else. It stays connected while it is registered.
+- The phone sends a snapshot each second while a song plays, every four seconds while it is paused, and at once when the song or the state changes. Spotishit Desktop sends one when a song starts, pauses, resumes, is moved or ends, and about every ten seconds while it plays; there, an extension that has not been needed for a while is ended and started again with the next song, so anything it counts belongs into its storage.
+- In Incognito an extension is told `IDLE` without a track, and nothing more until Incognito ends.
+- Only `onPlaybackStateChanged` is sent at present.
 
 #### `ServiceAccessToken`
 

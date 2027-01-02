@@ -256,6 +256,12 @@ internal fun DrawScope.drawPartIcon(part: Part) {
             drawRoundRect(white, Offset(0f, w * 0.58f), Size(w * 0.44f, w * 0.32f), CornerRadius(w * 0.16f))
             drawRoundRect(white, Offset(w * 0.56f, w * 0.58f), Size(w * 0.4f, w * 0.32f), CornerRadius(w * 0.16f), style = Stroke(width = w * 0.09f))
         }
+        Part.PLAYER_LAYOUT -> {
+            drawRoundRect(white, Offset(w * 0.14f, w * 0.04f), Size(w * 0.72f, w * 0.92f), CornerRadius(w * 0.16f), style = stroke)
+            drawRect(white, Offset(w * 0.2f, w * 0.1f), Size(w * 0.6f, w * 0.38f))
+            drawLine(white, Offset(w * 0.32f, w * 0.64f), Offset(w * 0.68f, w * 0.64f), w * 0.07f, StrokeCap.Round)
+            drawCircle(white, w * 0.06f, Offset(w * 0.5f, w * 0.8f))
+        }
         Part.LIBRARY_BACKDROP, Part.BACKDROP -> {
             drawRoundRect(white, Offset(w * 0.14f, w * 0.04f), Size(w * 0.72f, w * 0.92f), CornerRadius(w * 0.16f), style = stroke)
             drawRoundRect(Brush.verticalGradient(listOf(white, white.copy(alpha = 0.1f)), startY = 0f, endY = w * 0.8f), Offset(w * 0.24f, w * 0.14f), Size(w * 0.52f, w * 0.7f), CornerRadius(w * 0.08f))
@@ -263,6 +269,13 @@ internal fun DrawScope.drawPartIcon(part: Part) {
         Part.TITLE -> {
             drawLine(white, Offset(w * 0.1f, w * 0.34f), Offset(w * 0.9f, w * 0.34f), w * 0.2f, StrokeCap.Round)
             drawLine(white.copy(alpha = 0.6f), Offset(w * 0.1f, w * 0.68f), Offset(w * 0.6f, w * 0.68f), w * 0.12f, StrokeCap.Round)
+        }
+        Part.LYRICS -> {
+            // One line of words, sung up to its middle, between two shorter ones.
+            drawLine(white.copy(alpha = 0.5f), Offset(w * 0.1f, w * 0.18f), Offset(w * 0.6f, w * 0.18f), w * 0.1f, StrokeCap.Round)
+            drawLine(white.copy(alpha = 0.5f), Offset(w * 0.1f, w * 0.5f), Offset(w * 0.9f, w * 0.5f), w * 0.2f, StrokeCap.Round)
+            drawLine(white, Offset(w * 0.1f, w * 0.5f), Offset(w * 0.5f, w * 0.5f), w * 0.2f, StrokeCap.Round)
+            drawLine(white.copy(alpha = 0.5f), Offset(w * 0.1f, w * 0.82f), Offset(w * 0.7f, w * 0.82f), w * 0.1f, StrokeCap.Round)
         }
         Part.SHAPES -> drawRoundRect(white, Offset(w * 0.1f, w * 0.1f), Size(w * 0.8f, w * 0.8f), CornerRadius(w * 0.28f), style = stroke)
         Part.MINI -> {

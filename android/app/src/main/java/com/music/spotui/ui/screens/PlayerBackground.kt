@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,8 +41,10 @@ import com.music.spotui.dj.DjUi
 import com.music.spotui.power.PowerMode
 import com.music.spotui.ui.components.accentOnDark
 import com.music.spotui.ui.components.songCard
+import com.music.spotui.ui.nowplaying.CanvasPlace
 import com.music.spotui.ui.nowplaying.NowPlayingPane
-import com.music.spotui.ui.nowplaying.canvasInWideWindow
+import com.music.spotui.ui.nowplaying.aroundCanvas
+import com.music.spotui.ui.nowplaying.canvasAt
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.viewmodel.PlayerViewModel
@@ -97,18 +101,19 @@ internal fun rememberPlayerGround(cover: State<Color>): PlayerGround {
 }
 
 /**
- * The layers between the [ground] and the controls. In a window that is [wide] a Canvas may stand in the middle of
- * the page, with the blurred [cover] around it. The moving backdrop is drawn at its own pace while it is [alone].
+ * The layers between the [ground] and the controls. A Canvas that does not fill the page at its [place] runs out
+ * into the blurred [cover] around it. The moving backdrop is drawn at its own pace while it is [alone].
  */
 @Composable
 internal fun PlayerLayers(
     stage: CanvasStage,
     ground: PlayerGround,
     cover: String,
-    wide: Boolean,
+    place: CanvasPlace,
     inPane: Boolean,
     lowEndDevice: Boolean,
     alone: Boolean,
+    panels: PlayerPanels,
 ) {
     // On slow phones the animated backdrop is built after the opening transition has run.
     var backdropReady by remember { mutableStateOf(!lowEndDevice) }
@@ -118,11 +123,12 @@ internal fun PlayerLayers(
             backdropReady = true
         }
     }
-    val canvasPlace = if (wide) Modifier.fillMaxSize().canvasInWideWindow() else Modifier.fillMaxSize()
-    val aroundCanvas = wide && stage.showing && (!inPane || NowPlayingPane.fillsWindow)
-    if (aroundCanvas || (ground.style == PlayerBackdrop.BLUR && !stage.showing)) {
-        BlurredCover(cover, ground.page, reach = 1f, Modifier.fillMaxSize())
-    }
+    val beside = place == CanvasPlace.BESIDE_CONTROLS
+    val canvasPlace = Modifier.fillMaxSize().canvasAt(place)
+    val surrounded = place != CanvasPlace.WHOLE_PAGE && (stage.showing || stage.leaving) && (!inPane || NowPlayingPane.fillsWindow)
+    // The same picture lies below a Canvas or around it, and is not blurred again when that changes.
+    val blurred = remember { movableContentOf<String, Color> { url, page -> BlurredCover(url, page, reach = 1f, Modifier.fillMaxSize()) } }
+    if (!surrounded && ground.style == PlayerBackdrop.BLUR && !stage.showing) blurred(cover, ground.page)
     if (stage.kept != null) {
         Image(bitmap = stage.kept, contentDescription = null, contentScale = ContentScale.Crop, modifier = canvasPlace)
     }
@@ -132,7 +138,23 @@ internal fun PlayerLayers(
             CanvasVideo(stage.player, stage.hold, onHidden = { hidden.value = it }, modifier = canvasPlace)
         }
     }
-    if (stage.showing || stage.leaving) Box(Modifier.fillMaxSize().background(CanvasShade))
+    if (surrounded) {
+        Box(Modifier.fillMaxSize().aroundCanvas(place)) {
+            blurred(cover, ground.page)
+            // Beside the controls the video has only the status bar over it, so it keeps its own light.
+            if (beside) Box(Modifier.fillMaxSize().background(CanvasShade))
+        }
+    }
+    if (stage.showing || stage.leaving) {
+        if (beside || !PageStyles.current.canvasAlone) {
+            Box(Modifier.fillMaxSize().background(if (beside) StatusShade else CanvasShade))
+        } else {
+            // The video is left as it is but for the lines on it; without the controls only the title is.
+            Box(Modifier.fillMaxSize().background(StatusShade))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - panels.away.value }.background(ControlsShade))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = panels.away.value }.background(TitleShade))
+        }
+    }
     val living = backdropReady && ground.style == PlayerBackdrop.LIVING &&
         (stage.cover || (stage.showing && stage.veiled && stage.coverSeen.value))
     if (living) {
@@ -143,7 +165,32 @@ internal fun PlayerLayers(
     if (stage.mounted && stage.veiled && !living && ground.style != PlayerBackdrop.BLUR) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = stage.veil.value }.then(ground.still))
     }
+    // An open panel has the colours of the cover below it instead of a video.
+    val panel by remember(panels) { derivedStateOf { panels.opened.value > 0f } }
+    if (panel && (stage.showing || stage.leaving)) {
+        val over = Modifier.fillMaxSize().graphicsLayer { alpha = panels.opened.value }
+        if (ground.style == PlayerBackdrop.BLUR) BlurredCover(cover, ground.page, reach = 1f, over) else Box(over.then(ground.still))
+    }
 }
+
+private val StatusShade = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 0.16f to Color.Transparent)
+
+/** Below the title, the seek bar and the buttons, and nothing above them. */
+private val ControlsShade = Brush.verticalGradient(
+    0.38f to Color.Transparent,
+    0.46f to Color.Black.copy(alpha = 0.10f),
+    0.54f to Color.Black.copy(alpha = 0.28f),
+    0.64f to Color.Black.copy(alpha = 0.48f),
+    1f to Color.Black.copy(alpha = 0.76f),
+)
+
+/** Below the title alone, at the lower edge. */
+private val TitleShade = Brush.verticalGradient(
+    0.66f to Color.Transparent,
+    0.78f to Color.Black.copy(alpha = 0.14f),
+    0.88f to Color.Black.copy(alpha = 0.40f),
+    1f to Color.Black.copy(alpha = 0.66f),
+)
 
 /** Dark enough behind the title and the times for a white video. */
 private val CanvasShade = Brush.verticalGradient(

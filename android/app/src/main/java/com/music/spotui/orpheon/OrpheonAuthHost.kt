@@ -14,10 +14,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -51,9 +53,15 @@ import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.music.spotui.desk.DeskExtensions
 import com.music.spotui.lyrics.ResourceWeb
+import com.music.spotui.plugins.SpotishitPlugins
 import com.music.spotui.stream.Lang
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 import java.util.Locale
@@ -73,7 +81,8 @@ import java.util.Locale
  * request) can stay hidden throughout and use a shorter time limit.
  *
  * A verification widget that waits for a press says so ([WIDGET_WAITS_JS]), and the page is then
- * shown without waiting for [HIDDEN_MS]. The press is always the listener's own.
+ * shown without waiting for [HIDDEN_MS]. The press is always the listener's own. While a shown page
+ * draws nothing, [CheckCover] says that the check runs, or that it failed and can be tried again.
  *
  * A hidden page an extension opens on its own ([Request.askFirst]) is not put in front of the
  * listener unannounced: when it needs them, a notice offers it ("Run check") and the page is
@@ -90,8 +99,8 @@ import java.util.Locale
  *
  * One page is open at a time. The result is delivered to the extension's `auth` event through
  * [OrpheonRuntime.deliverAuth] as `{id, url}` on success or `{id, error}` with `closed`,
- * `timeout`, `interaction` (a page that stays hidden needs the listener) or
- * `network: <description>`.
+ * `timeout`, `interaction` (a page that stays hidden needs the listener), `widget: <code>` (the
+ * verification widget of a page that stays hidden failed) or `network: <description>`.
  *
  * The flow follows the extension authentication host of Revera (GPL-3.0, derived from Myspoti),
  * written again for this app's views; see NOTICE.md.
@@ -123,6 +132,28 @@ object OrpheonAuthHost {
     /** Bridge message a page sends when it waits for the listener (for example a check box). */
     private const val INTERACTIVE_MESSAGE = "spotishit:interactive"
 
+    /** Bridge message a page sends when its widget no longer waits for the listener. */
+    private const val IDLE_MESSAGE = "spotishit:idle"
+
+    /** Start of the bridge message a page sends when its widget failed; the widget's code follows. */
+    private const val ERROR_MESSAGE = "spotishit:error:"
+
+    /** How often a widget may fail before the check counts as failed; it tries again by itself. */
+    private const val MAX_WIDGET_ERRORS = 2
+
+    /** Time a shown check may draw nothing before it counts as failed. */
+    private const val EMPTY_PAGE_MS = 30_000L
+
+    /** Time between two looks at whether a covered page shows something. */
+    private const val LOOK_MS = 400L
+
+    /**
+     * True for a failure that the widget's own next try cannot change: its script did not load, the
+     * browser is not supported, or the page's settings are refused (codes 110… and 400…).
+     */
+    internal fun isFinalError(code: String): Boolean =
+        code == "script" || code == "unsupported" || code.startsWith("110") || code.startsWith("400")
+
     /**
      * Tells the bridge when a Turnstile widget starts to wait for a press. The widget's frame
      * reports each of its steps to the page it is on; the script only listens to those reports
@@ -143,6 +174,7 @@ window.addEventListener('message', function (event) {
     private const val EXTENSION_RESULT_SETTLE_MS = 3_000L
 
     private val main = Handler(Looper.getMainLooper())
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
     private var session: Session? = null
@@ -230,6 +262,20 @@ window.addEventListener('message', function (event) {
         return true
     }
 
+    /**
+     * Why a page at [url] that ends at [callback] may not be opened, or null when it may: the page has to be
+     * a secure one, and the callback an address that no page of the web and no file has.
+     */
+    fun refusal(url: String, callback: String): String? {
+        val start = runCatching { java.net.URI(url) }.getOrNull() ?: return "invalid url"
+        if (start.scheme?.lowercase() != "https" || start.host.isNullOrBlank()) return "url must be https"
+        val end = runCatching { java.net.URI(callback) }.getOrNull() ?: return "invalid callback"
+        val scheme = end.scheme?.lowercase().orEmpty()
+        return if (scheme.isBlank() || scheme in REFUSED_CALLBACKS) "callback scheme not allowed" else null
+    }
+
+    private val REFUSED_CALLBACKS = setOf("http", "javascript", "data", "file", "content", "intent", "about")
+
     /** Closes the page of [extensionId], if one is open, and reports it as closed. */
     fun cancel(extensionId: String) {
         main.post {
@@ -306,6 +352,9 @@ window.addEventListener('message', function (event) {
         }
     }
 
+    /** What the panel of a shown page shows, see [CheckCover]. */
+    private enum class Face { RUNNING, PAGE, FAILED }
+
     /** One open page, from creation until its result is delivered. */
     private class Session(private val appContext: Context, val request: Request) {
         private val contextWrapper = MutableContextWrapper(appContext)
@@ -325,9 +374,25 @@ window.addEventListener('message', function (event) {
         /** Panel shown over the current screen once the page needs the listener. */
         private var panel: ViewGroup? = null
         private var panelActivity: WeakReference<Activity> = WeakReference(null)
+        private var cover: CheckCover? = null
+        private var subtitle: TextView? = null
+        private var face = Face.RUNNING
+
+        /** True for a page that only hosts a check, whose widget says when it fails. */
+        private val check = request.onResult != null && !request.account
+        private var widgetErrors = 0
+        private var errorCode = ""
         private var backCallback: OnBackPressedCallback? = null
 
         private val reveal = Runnable { needsListener() }
+        private val staysEmpty = Runnable { checkFailed() }
+        private val look = object : Runnable {
+            override fun run() {
+                if (finished || !shown || face == Face.PAGE) return
+                webView.evaluateJavascript(CheckCover.SHOWS_SOMETHING_JS) { if (it == "true" && shown) turnTo(Face.PAGE) }
+                main.postDelayed(this, LOOK_MS)
+            }
+        }
 
         /** The notice offering this page was shown. */
         private var offered = false
@@ -453,7 +518,86 @@ window.addEventListener('message', function (event) {
                 onPageAsksListener()
                 return
             }
+            if (value == IDLE_MESSAGE) {
+                // The widget goes on by itself; its page is empty again unless it says something else.
+                webView.evaluateJavascript(CheckCover.SHOWS_SOMETHING_JS) { if (it == "false" && check && face == Face.PAGE) turnTo(Face.RUNNING) }
+                return
+            }
+            if (value.startsWith(ERROR_MESSAGE)) {
+                onWidgetError(value.removePrefix(ERROR_MESSAGE).take(40))
+                return
+            }
             if (reached(value)) finishWithUrl(value)
+        }
+
+        private fun onWidgetError(code: String) {
+            widgetErrors++
+            errorCode = code
+            Log.w(TAG, "${request.extensionId}: page ${request.requestId}: the check's widget failed ($code), $widgetErrors time(s)")
+            if (widgetErrors >= MAX_WIDGET_ERRORS || isFinalError(code)) checkFailed()
+        }
+
+        /** The check failed: a page that may be shown says so and offers another try, a hidden one ends. */
+        private fun checkFailed() {
+            if (finished || finishing || !check) return
+            if (!shown && request.revealAfterMs == null) {
+                finishWithError("widget: $errorCode")
+                return
+            }
+            Log.i(TAG, "${request.extensionId}: page ${request.requestId}: the check failed (${errorCode.ifEmpty { "nothing shown" }})")
+            show()
+            turnTo(Face.FAILED)
+        }
+
+        /** Loads the check again as at the first time, without what its last try stored. */
+        private fun tryAgain() {
+            if (finished || finishing) return
+            widgetErrors = 0
+            errorCode = ""
+            if (profileApplied) {
+                runCatching {
+                    val profile = WebViewCompat.getProfile(webView)
+                    profile.cookieManager.removeAllCookies(null)
+                    profile.webStorage.deleteAllData()
+                }
+            }
+            turnTo(Face.RUNNING)
+            webView.loadUrl(request.url, mapOf("Accept-Language" to acceptLanguage()))
+        }
+
+        /** Opens the store's page of the WebView in use, or null when it is unknown. */
+        private fun browserPage(activity: Activity): (() -> Unit)? {
+            val name = WebViewCompat.getCurrentWebViewPackage(activity)?.packageName ?: return null
+            fun show(address: String) = runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }.isSuccess
+            return { if (!show("market://details?id=$name")) show("https://play.google.com/store/apps/details?id=$name") }
+        }
+
+        /** Ends the check and turns the extension off; its songs then come from the other sources. */
+        private fun turnOff() {
+            val id = request.extensionId
+            finishWithError("closed")
+            val installed = SpotishitPlugins.host?.catalog?.findById(id) != null
+            storeScope.launch {
+                DeskExtensions.store(appContext).setEnabled(if (installed) id else OrpheonRuntime.PROVIDER_PREFIX + id, false)
+            }
+        }
+
+        /** What the panel shows: that the check runs, the page itself, or that the check failed. */
+        private fun turnTo(next: Face) {
+            face = next
+            main.removeCallbacks(look)
+            main.removeCallbacks(staysEmpty)
+            if (finished || !shown) return
+            if (next == Face.RUNNING) {
+                main.post(look)
+                if (check) main.postDelayed(staysEmpty, EMPTY_PAGE_MS)
+            }
+            subtitle?.text = Lang.t(if (check && next != Face.PAGE) "Browser check" else "Complete this page to continue")
+            when (next) {
+                Face.RUNNING -> cover?.showRunning()
+                Face.PAGE -> cover?.showPage()
+                Face.FAILED -> cover?.showFailure(errorCode)
+            }
         }
 
         /**
@@ -533,7 +677,11 @@ window.addEventListener('message', function (event) {
          * once; one that stays hidden ends as `interaction`, so its opener can offer it.
          */
         fun onPageAsksListener() {
-            if (shown) return
+            if (shown) {
+                turnTo(Face.PAGE)
+                return
+            }
+            face = Face.PAGE
             if (request.revealAfterMs != null) {
                 needsListener()
             } else {
@@ -634,17 +782,20 @@ window.addEventListener('message', function (event) {
                 maxLines = 1
             })
             titles.addView(TextView(activity).apply {
-                text = Lang.t("Complete this page to continue")
                 setTextColor(Color.parseColor("#B3FFFFFF"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 maxLines = 1
+                subtitle = this
             })
             header.addView(close, LinearLayout.LayoutParams(WRAP, WRAP))
             header.addView(titles, LinearLayout.LayoutParams(0, WRAP, 1f))
             root.addView(header, LinearLayout.LayoutParams(MATCH, WRAP))
             // A check's page is often only the widget, placed in the page's corner.
             val margin = if (request.account) 0 else dp(16)
-            root.addView(webView, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { setMargins(margin, margin, margin, 0) })
+            val pane = FrameLayout(activity)
+            pane.addView(webView, FrameLayout.LayoutParams(MATCH, MATCH).apply { setMargins(margin, margin, margin, 0) })
+            cover = CheckCover(activity, PANEL_COLOR, ::tryAgain, browserPage(activity), ::turnOff).also { pane.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
+            root.addView(pane, LinearLayout.LayoutParams(MATCH, 0, 1f))
             decor.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
             root.bringToFront()
             ViewCompat.requestApplyInsets(root)
@@ -661,14 +812,17 @@ window.addEventListener('message', function (event) {
                 component.onBackPressedDispatcher.addCallback(component, callback)
                 backCallback = callback
             }
+            turnTo(face)
             webView.requestFocus()
         }
 
         private fun detachPanel() {
             backCallback?.remove()
             backCallback = null
+            cover = null
+            subtitle = null
             panel?.let { root ->
-                root.removeView(webView)
+                (webView.parent as? ViewGroup)?.removeView(webView)
                 (root.parent as? ViewGroup)?.removeView(root)
             }
             panel = null
@@ -737,6 +891,8 @@ window.addEventListener('message', function (event) {
             main.removeCallbacks(reveal)
             main.removeCallbacks(unanswered)
             main.removeCallbacks(timeout)
+            main.removeCallbacks(look)
+            main.removeCallbacks(staysEmpty)
             detachPanel()
             detachFromParent()
             cookieManager(webView).flush()
@@ -767,6 +923,11 @@ window.addEventListener('message', function (event) {
                 }
             }
 
+            override fun onPageFinished(view: WebView, url: String?) {
+                // A sign-in page or one of another kind shows itself when it has loaded.
+                if (!check && !finished && face == Face.RUNNING) turnTo(Face.PAGE)
+            }
+
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 if (reached(url)) finishWithUrl(url!!)
             }
@@ -787,6 +948,8 @@ window.addEventListener('message', function (event) {
                     finished = true
                     main.removeCallbacks(reveal)
                     main.removeCallbacks(timeout)
+                    main.removeCallbacks(look)
+                    main.removeCallbacks(staysEmpty)
                     detachPanel()
                     detachFromParent()
                     ResourceWeb.released(view)

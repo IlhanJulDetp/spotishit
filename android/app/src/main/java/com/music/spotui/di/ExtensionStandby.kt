@@ -30,6 +30,8 @@ import com.music.spotui.plugin.host.dispatch.ResolvedPlayback
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.radio.RadioDirectory
 import com.music.spotui.stream.CrossfadeStart
+import com.music.spotui.stream.DirectDeviceVerdict
+import com.music.spotui.stream.PlaybackStart
 import com.music.spotui.stream.PluginRoutes
 import com.music.spotui.update.NetworkNotice
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +66,9 @@ internal class ExtensionStandby(
         val tier = PluginRoutes.playbackTier(appContext)
         val unavailable = PluginRoutes.switchedOffFor(appContext, song) + PluginRoutes.unplayableExclusions(song)
         val rows = PluginRoutes.sourceRows(appContext, tier)
-        val afterDirect = if (pinnedId == null) {
+        // While Direct takes no song, one of the sources after it plays the next one.
+        val directRests = DirectDeviceVerdict.declined(appContext) || PlaybackStart.isInBackoff()
+        val afterDirect = if (pinnedId == null && !directRests) {
             val before = PluginRoutes.beforeDirect(rows, unavailable).mapTo(hashSetOf()) { it.providerId }
             rows.map { it.providerId }.filterNot { it in before }
         } else {
@@ -102,19 +106,21 @@ internal class ExtensionStandby(
         }
         val resolved = runCatching {
             runBlocking(Dispatchers.IO) {
-                streams.driveStream(appContext, host, song, track, pinnedId, excluded) ?: host.dispatcher.resolvePlayback(
-                    track = track,
-                    interactiveTap = false,
-                    pinnedProviderId = pinnedId,
-                    excludedProviderIds = excluded,
-                    enrichIdentity = false,
-                    // The standby is the song that plays next, so it is not spaced like prefetch, and
-                    // a closed extension that is asked starts now: the song needs it in any case.
-                    upNext = true,
-                    cachedStream = { providerId, descriptor ->
-                        streams.recentPluginStream(appContext, query, providerId, descriptor.preferredQuality)
-                    },
-                )
+                streams.driveStream(appContext, host, song, track, pinnedId, excluded)
+                    ?: storedCopy(appContext, query, song)?.let { PluginHostResult.Success(it) }
+                    ?: host.dispatcher.resolvePlayback(
+                        track = track,
+                        interactiveTap = false,
+                        pinnedProviderId = pinnedId,
+                        excludedProviderIds = excluded,
+                        enrichIdentity = false,
+                        // The standby is the song that plays next, so it is not spaced like prefetch, and
+                        // a closed extension that is asked starts now: the song needs it in any case.
+                        upNext = true,
+                        cachedStream = { providerId, descriptor ->
+                            streams.recentPluginStream(appContext, query, providerId, descriptor.preferredQuality)
+                        },
+                    )
             }
         }.getOrNull()
         recordFailure(resolved)
@@ -124,6 +130,16 @@ internal class ExtensionStandby(
         val standby = prepare(appContext, song, query, tier, playback)
         return StandbyResolution(standby, standby == null && (noteBurnerFailed ||
             (noteBurnerAheadOfDirect && playback.providerId == noteBurner)))
+    }
+
+    /** Whether the phone holds a whole copy of [song] that [resolve] prepares before any stream. Blocking. */
+    fun holdsCopy(context: Context, song: SongsModel, query: String): Boolean =
+        runCatching { runBlocking(Dispatchers.IO) { storedCopy(context.applicationContext, query, song) } }.getOrNull() != null
+
+    private suspend fun storedCopy(appContext: Context, query: String, song: SongsModel): ResolvedPlayback? {
+        if (PluginRoutes.pinFor(appContext, song) != PluginRoutes.Pin.None) return null
+        val unavailable = PluginRoutes.switchedOffFor(appContext, song) + PluginRoutes.unplayableExclusions(song)
+        return streams.storedCopyAsGood(appContext, query, song, PluginRoutes.playbackTier(appContext), unavailable)
     }
 
     private fun prepare(

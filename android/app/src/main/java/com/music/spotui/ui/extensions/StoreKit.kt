@@ -72,11 +72,17 @@ import androidx.compose.ui.unit.sp
 import com.music.spotui.extensions.ExtensionFeature
 import com.music.spotui.extensions.ExtensionListing
 import com.music.spotui.extensions.ExtensionPhase
+import com.music.spotui.extensions.VerifiedQuality
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.alongText
 import com.music.spotui.ui.components.shrinkingFrom
 import com.music.spotui.ui.navigation.asPageBar
 import com.music.spotui.ui.theme.AppSans
+import com.music.spotui.ui.window.toWindowEdge
+import com.music.spotui.ui.window.windowLayout
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /*
  * Building blocks of the extension store: the bottom bar, line icons, the Install button, badges,
@@ -91,12 +97,13 @@ internal enum class StoreTab(val label: String, val glyph: StoreGlyph) {
     Lossless("Lossless", StoreGlyph.Lossless),
     Search("Search", StoreGlyph.Search),
     Installed("Installed", StoreGlyph.Installed),
+    Settings("Settings", StoreGlyph.Settings),
 }
 
 /** Line icons drawn by [StoreIcon]. */
 internal enum class StoreGlyph {
     Discover, Lossless, Search, Order, Installed, Bell, Back, Close, Check, Chart, Download, Lyrics,
-    Look, Radio, Spark, Clock, Arrow, Shield, Play,
+    Look, Radio, Spark, Clock, Arrow, Shield, Play, Settings, Star, Outside,
 }
 
 /** Text in the app font, one line by default, ending in an ellipsis when it does not fit. */
@@ -267,6 +274,35 @@ private fun DrawScope.drawStoreGlyph(glyph: StoreGlyph, color: Color, filled: Bo
             val tick = Path().apply { moveTo(0.36f * s, 0.50f * s); lineTo(0.47f * s, 0.61f * s); lineTo(0.66f * s, 0.40f * s) }
             drawPath(tick, color, style = line)
         }
+        StoreGlyph.Settings -> {
+            // A cog of eight teeth.
+            val cog = Path()
+            for (i in 0 until 32) {
+                val angle = (i - 1.5f) * PI.toFloat() / 16f
+                val reach = if (i % 4 < 2) 0.29f else 0.39f
+                val (x, y) = (0.5f + reach * cos(angle)) * s to (0.5f + reach * sin(angle)) * s
+                if (i == 0) cog.moveTo(x, y) else cog.lineTo(x, y)
+            }
+            cog.close()
+            drawPath(cog, color, style = line)
+            drawCircle(color, radius = s * 0.12f, center = p(0.5f, 0.5f), style = line)
+        }
+        StoreGlyph.Star -> {
+            val star = Path()
+            for (i in 0 until 10) {
+                val angle = (i * 36f - 90f) * PI.toFloat() / 180f
+                val reach = if (i % 2 == 0) 0.44f else 0.19f
+                val (x, y) = (0.5f + reach * cos(angle)) * s to (0.53f + reach * sin(angle)) * s
+                if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+            }
+            star.close()
+            drawPath(star, color, style = style)
+        }
+        StoreGlyph.Outside -> alongText {
+            drawLine(color, p(0.26f, 0.74f), p(0.74f, 0.26f), strokeWidth = w, cap = StrokeCap.Round)
+            val head = Path().apply { moveTo(0.36f * s, 0.24f * s); lineTo(0.76f * s, 0.24f * s); lineTo(0.76f * s, 0.64f * s) }
+            drawPath(head, color, style = line)
+        }
         StoreGlyph.Play -> {
             val tri = Path().apply { moveTo(0.32f * s, 0.20f * s); lineTo(0.80f * s, 0.5f * s); lineTo(0.32f * s, 0.80f * s); close() }
             drawPath(tri, color, style = if (filled) Fill else line)
@@ -276,7 +312,8 @@ private fun DrawScope.drawStoreGlyph(glyph: StoreGlyph, color: Color, filled: Bo
 
 /**
  * The store's bottom bar: one icon and label per [StoreTab], with a rounded marker behind the
- * selected icon. [badge] puts a dot on the Installed tab, for example when updates are ready.
+ * selected icon. [badge] puts a dot on the Installed tab, for example when updates are ready. In a low
+ * window the labels stand beside the icons, which leaves the page more of its height.
  */
 @Composable
 internal fun StoreBottomBar(
@@ -284,13 +321,14 @@ internal fun StoreBottomBar(
     badge: Boolean,
     onSelect: (StoreTab) -> Unit,
 ) {
+    val low = windowLayout().lowLandscape
     Column(Modifier.fillMaxWidth().asPageBar().background(StorePalette.Background)) {
-        Spacer(Modifier.fillMaxWidth().height(0.5.dp).background(StorePalette.Outline))
+        Spacer(Modifier.toWindowEdge().fillMaxWidth().height(0.5.dp).background(StorePalette.Outline))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(top = 8.dp, bottom = 10.dp),
+                .padding(top = if (low) 4.dp else 8.dp, bottom = if (low) 4.dp else 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             StoreTab.entries.forEach { tab ->
@@ -307,20 +345,7 @@ internal fun StoreBottomBar(
                     tween(180),
                     label = "tab ink",
                 )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Tab,
-                        ) {
-                            storeTick(tabView)
-                            onSelect(tab)
-                        }
-                        .semantics { contentDescription = Lang.t(tab.label) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
+                val icon = @Composable {
                     Box(contentAlignment = Alignment.Center) {
                         Box(
                             Modifier
@@ -340,7 +365,8 @@ internal fun StoreBottomBar(
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
+                }
+                val label = @Composable {
                     // A long word at a large text size gets a little smaller and keeps its end.
                     BasicText(
                         Lang.t(tab.label),
@@ -353,6 +379,29 @@ internal fun StoreBottomBar(
                         maxLines = 1,
                         autoSize = shrinkingFrom(12.sp, 8.sp),
                     )
+                }
+                val place = Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                    ) {
+                        storeTick(tabView)
+                        onSelect(tab)
+                    }
+                    .semantics { contentDescription = Lang.t(tab.label) }
+                if (low) {
+                    Row(place, Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                        icon()
+                        label()
+                    }
+                } else {
+                    Column(place, horizontalAlignment = Alignment.CenterHorizontally) {
+                        icon()
+                        Spacer(Modifier.height(4.dp))
+                        label()
+                    }
                 }
             }
         }
@@ -484,7 +533,7 @@ internal fun StorePill(
 
 /** A small green "Lossless" badge with a waveform, for extensions that return lossless audio. */
 @Composable
-internal fun LosslessBadge(modifier: Modifier = Modifier, onDark: Boolean = true) {
+internal fun LosslessBadge(modifier: Modifier = Modifier, onDark: Boolean = true, quality: String = "Lossless") {
     Row(
         modifier
             .clip(CircleShape)
@@ -494,7 +543,7 @@ internal fun LosslessBadge(modifier: Modifier = Modifier, onDark: Boolean = true
     ) {
         StoreIcon(StoreGlyph.Lossless, StorePalette.Accent, size = 12.dp)
         Spacer(Modifier.width(4.dp))
-        StoreText(Lang.t("Lossless"), 11.sp, color = StorePalette.Accent, weight = FontWeight.SemiBold)
+        StoreText(Lang.t(quality), 11.sp, color = StorePalette.Accent, weight = FontWeight.SemiBold)
     }
 }
 
@@ -571,12 +620,12 @@ internal fun StoreSectionHeader(
 @Composable
 internal fun StoreAppTile(
     listing: ExtensionListing,
+    textHeight: Dp,
     onOpen: () -> Unit,
-    width: Dp = 112.dp,
 ) {
     Column(
         Modifier
-            .width(width)
+            .width(StoreTileWidth)
             .quietClick(role = Role.Button, onClick = onOpen),
     ) {
         ExtensionIcon(
@@ -584,14 +633,19 @@ internal fun StoreAppTile(
             name = listing.name,
             iconUrl = listing.iconUrl,
             brandColor = listing.brandColor,
-            size = width,
+            size = StoreTileWidth,
         )
         Spacer(Modifier.height(8.dp))
-        StoreText(listing.name, 14.sp, maxLines = 2, lineHeight = 18.sp)
-        Spacer(Modifier.height(4.dp))
-        StoreListingTag(listing)
+        // The space above the tag and inside it is 10 dp.
+        Column(Modifier.heightIn(min = textHeight + 10.dp)) {
+            StoreText(listing.name, 14.sp, maxLines = 2, lineHeight = 18.sp)
+            Spacer(Modifier.height(4.dp))
+            StoreListingTag(listing)
+        }
     }
 }
+
+internal val StoreTileWidth = 112.dp
 
 /** The one tag shown under a listing: Installed, Update, Lossless or its size. */
 @Composable
@@ -600,7 +654,7 @@ internal fun StoreListingTag(listing: ExtensionListing) {
         listing.phase is ExtensionPhase.UpdateAvailable -> StoreTag(Lang.t("Update ready"), StoreGlyph.Download, ink = StorePalette.Accent)
         listing.phase !is ExtensionPhase.NotInstalled && listing.phase !is ExtensionPhase.Installing ->
             StoreTag(Lang.t("Installed"), StoreGlyph.Check)
-        listing.lossless -> LosslessBadge()
+        betterThanHigh(listing) != null -> LosslessBadge(quality = betterThanHigh(listing)!!)
         else -> formatExtensionSize(listing.sizeBytes)?.let { StoreTag(it, null) }
     }
 }
@@ -640,18 +694,23 @@ internal fun StoreListRow(
         Column(Modifier.weight(1f)) {
             StoreText(listing.name, 16.sp, weight = FontWeight.Medium)
             StoreText(
-                detail ?: listOfNotNull(listing.publisherName, categoryOf(listing)).joinToString(" · "),
+                detail ?: listOfNotNull(listing.publisherName, categoryOf(listing).takeIf { betterThanHigh(listing) == null }).joinToString(" · "),
                 13.sp,
                 color = StorePalette.TextSecondary,
                 modifier = Modifier.padding(top = 2.dp),
             )
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (listing.lossless) {
-                    LosslessBadge()
+                betterThanHigh(listing)?.let {
+                    LosslessBadge(quality = it)
                     Spacer(Modifier.width(6.dp))
                 }
-                formatExtensionSize(listing.sizeBytes)?.let {
-                    StoreText(it, 12.sp, color = StorePalette.TextSecondary)
+                val size = formatExtensionSize(listing.sizeBytes)
+                if (size != null) StoreText(size, 13.sp, color = StorePalette.TextSecondary)
+                if (listing.installs > 0) {
+                    StoreCount(StoreGlyph.Download, Lang.t("Installs"), shortCount(listing.installs), if (size != null) 12.dp else 0.dp)
+                }
+                if (listing.stars > 0) {
+                    StoreCount(StoreGlyph.Star, Lang.t("Stars"), shortCount(listing.stars.toLong()), if (size != null || listing.installs > 0) 12.dp else 0.dp)
                 }
             }
         }
@@ -669,14 +728,14 @@ internal fun StoreListRow(
     }
 }
 
-/** A short category name for [listing], from the catalog or from what it adds. */
+/** The highest quality of [listing] when it is worth a badge: Lossless or better. */
+internal fun betterThanHigh(listing: ExtensionListing): String? = VerifiedQuality.highest(listing)?.takeIf { it != "High" }
+
+/** What [listing] is in a word or two: the highest quality of a music source, else its category. */
 internal fun categoryOf(listing: ExtensionListing): String? {
+    VerifiedQuality.highest(listing)?.let { return Lang.t(it) }
     listing.category?.takeIf { it.isNotBlank() }?.let { return Lang.t(it.replaceFirstChar { c -> c.uppercase() }) }
     return when {
-        listing.lossless -> Lang.t("Lossless audio")
-        ExtensionFeature.Play in listing.features && ExtensionFeature.Download in listing.features -> Lang.t("Music source")
-        ExtensionFeature.Play in listing.features -> Lang.t("Music source")
-        ExtensionFeature.Download in listing.features -> Lang.t("Downloads")
         ExtensionFeature.Lyrics in listing.features -> Lang.t("Lyrics")
         ExtensionFeature.Look in listing.features -> Lang.t("Look")
         ExtensionFeature.Blocks in listing.features -> Lang.t("Blocks")

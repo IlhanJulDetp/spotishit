@@ -14,7 +14,9 @@ package com.music.spotui.data
 import android.app.Application
 import android.content.Context
 import com.music.spotui.data.api.LikeQueue
+import com.music.spotui.data.preferences.DownloadEntry
 import com.music.spotui.data.preferences.DownloadIndex
+import com.music.spotui.data.preferences.IndexedSong
 import com.music.spotui.data.preferences.hasStoredPlaybackSession
 import com.music.spotui.data.preferences.loadLastPlaybackSession
 import com.music.spotui.data.preferences.resetSessionMemoryForTest
@@ -75,6 +77,25 @@ class OldVersionDataTest {
             read.sweep()
             assertTrue("the song's file stays: $text", audio.isFile)
         }
+    }
+
+    /** The list is there at once; whether its files are is looked at afterwards. */
+    @Test
+    fun aSongWithoutItsFileLeavesTheDownloadList() {
+        val directory = folder.newFolder("downloads")
+        val entries = (1..3).associate { id ->
+            val audio = File(directory, "$id.ogg").apply { writeBytes(ByteArray(8)) }
+            "$id" to DownloadEntry(IndexedSong(id, "Song $id", "", "", "", "spotify:track:$id"), audio.path, 8, 1)
+        }
+        DownloadIndex(directory).addAll(entries)
+        File(directory, "1.ogg").delete()
+        File(directory, "2.ogg").delete()
+        val index = DownloadIndex(directory, checked = false)
+        assertEquals(3, index.size())
+        assertTrue(index.dropUnusable())
+        assertEquals(listOf("Song 3"), index.all().map { it.song.title })
+        assertFalse(index.dropUnusable())
+        assertEquals("the change is saved", 1, DownloadIndex(directory, checked = false).size())
     }
 
     /** Songs are copied from the playback cache under a name of their own; one that was cut off stayed for ever. */

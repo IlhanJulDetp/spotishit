@@ -63,7 +63,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import com.music.spotui.play.RadioSeed
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.MenuGlyphs
+import com.music.spotui.ui.components.readWhole
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
@@ -89,6 +92,7 @@ import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.tvsync.PhoneDownloadCatalog
 import com.music.spotui.podcast.npv.EpisodeNow
+import com.music.spotui.ui.screens.MissingCover
 import com.music.spotui.ui.screens.songCount
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.AppTitle
@@ -130,6 +134,7 @@ internal class TvDetailChrome(
     val onOpenArtist: (name: String, id: String) -> Unit,
     val onOpenAlbum: (name: String, artist: String, id: String) -> Unit,
     val onOpenShow: (id: String, name: String) -> Unit,
+    val onOpenPlaylist: (id: String, name: String) -> Unit,
 )
 
 @Composable
@@ -166,6 +171,7 @@ internal fun TvLikedSongsScreen(
         loading = songsResp is Response.Loading && songs.isEmpty(),
         songs = songs,
         chrome = chrome,
+        playsFrom = likedSongsViewModel::playsFrom,
         onPlayAll = {
             likedSongsViewModel.startOrdered(songs)?.let { startTvTrack(context, it, 0, likedSongsViewModel::updateSongState) }
         },
@@ -222,6 +228,7 @@ internal fun TvPlaylistScreen(
         loading = songsResp is Response.Loading && songs.isEmpty(),
         songs = songs,
         chrome = chrome,
+        playsFrom = playlistViewModel::playsFrom,
         onPlayAll = {
             playlistViewModel.startOrdered(songs)?.let { startTvTrack(context, it, 0, playlistViewModel::updateSongState) }
         },
@@ -280,6 +287,7 @@ internal fun TvAlbumScreen(
         loading = songsResp is Response.Loading && songs.isEmpty(),
         songs = songs,
         chrome = chrome,
+        playsFrom = albumViewModel::playsFrom,
         onPlayAll = {
             songs.firstOrNull()?.let {
                 albumViewModel.updateQueue(songs)
@@ -339,6 +347,7 @@ internal fun TvArtistScreen(
         songs = songs,
         extraReleases = releases,
         chrome = chrome,
+        playsFrom = artistViewModel::playsFrom,
         onPlayAll = {
             songs.firstOrNull()?.let {
                 artistViewModel.updateQueue(songs)
@@ -347,7 +356,7 @@ internal fun TvArtistScreen(
         },
         onShuffleAll = {
             if (songs.isEmpty()) return@TvCollectionDetailScaffold
-            val shuffled = songs.shuffled()
+            val shuffled = com.music.spotui.play.LocalShuffle.order(songs)
             artistViewModel.updateQueue(shuffled)
             startTvTrack(context, shuffled.first(), 0, artistViewModel::updateSongState)
         },
@@ -356,6 +365,9 @@ internal fun TvArtistScreen(
                 artistViewModel.updateQueue(songs)
                 startTvTrack(context, it, index, artistViewModel::updateSongState)
             }
+        },
+        onRadio = overview?.id.orEmpty().ifBlank { artistId }.takeIf { it.isNotBlank() }?.let { id ->
+            { chrome.playerViewModel.findRadio(RadioSeed.artist(id, overview?.name.orEmpty().ifBlank { artistName }), chrome.onOpenPlaylist) }
         },
     )
 }
@@ -375,7 +387,8 @@ internal fun startTvTrack(
 /**
  * The page of a playlist, album, artist or podcast show: cover, name and buttons on the left, its
  * rows on the right. [songRows] is false when the rows are podcast episodes, which have no song
- * menu and are not prepared ahead. Without [onShuffleAll] there is no Shuffle button.
+ * menu and are not prepared ahead. Without [onShuffleAll] there is no Shuffle button. While the
+ * music [playsFrom] this page, its Play button pauses and resumes.
  */
 @Composable
 internal fun TvCollectionDetailScaffold(
@@ -392,6 +405,7 @@ internal fun TvCollectionDetailScaffold(
     songs: List<SongsModel>,
     extraReleases: List<AlbumsModel> = emptyList(),
     chrome: TvDetailChrome,
+    playsFrom: (List<SongsModel>) -> Boolean,
     onPlayAll: () -> Unit,
     onShuffleAll: (() -> Unit)?,
     onPlayIndex: (Int) -> Unit,
@@ -399,6 +413,8 @@ internal fun TvCollectionDetailScaffold(
     rowDetail: (Int) -> String = { songs[it].singer },
     emptyText: String = "No tracks to show yet",
     onNearEnd: () -> Unit = {},
+    onRadio: (() -> Unit)? = null,
+    onOptions: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val currentSongId = chrome.playerViewModel.currentSongId.value
@@ -460,8 +476,8 @@ internal fun TvCollectionDetailScaffold(
     val likeChanges by com.music.spotui.play.LikeBus.REVISION.collectAsState()
     val phoneDownloads by PhoneDownloadCatalog.entries.collectAsState()
 
-    val holdsCurrentSong = remember(songs, currentSongId) { songs.any { it.id == currentSongId } }
-    val isActiveCollectionPlaying = isPlaying && holdsCurrentSong
+    val isStarted = playsFrom(songs)
+    val isActiveCollectionPlaying = isPlaying && isStarted
 
     TvCoverAmbience(coverUri = ambienceCover) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -506,6 +522,7 @@ internal fun TvCollectionDetailScaffold(
                             TvLikedTile(modifier = Modifier.fillMaxSize(), iconSize = 72.dp, shape = artShape)
                         } else {
                             TvImage(model = coverUri, size = 196.dp, shape = artShape, contentDescription = title, modifier = Modifier.fillMaxSize())
+                            if (coverUri.isBlank() && !loading) MissingCover(Modifier.fillMaxSize().clip(artShape), 72.dp, artist = isCircularArt)
                         }
                     }
 
@@ -571,6 +588,31 @@ internal fun TvCollectionDetailScaffold(
                                 )
                             }
                         }
+                        if (onRadio != null) {
+                            TvFocusCircleButton(
+                                onClick = onRadio,
+                                size = 48.dp,
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                focusedContainerColor = Color.White,
+                            ) { tint, _ ->
+                                Icon(
+                                    imageVector = MenuGlyphs.Radio,
+                                    contentDescription = "Go to artist radio",
+                                    tint = tint,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                        if (onOptions != null) {
+                            TvFocusCircleButton(
+                                onClick = onOptions,
+                                size = 48.dp,
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                focusedContainerColor = Color.White,
+                            ) { tint, _ ->
+                                Icon(TvIcons.More, contentDescription = "More options", tint = tint, modifier = Modifier.size(22.dp))
+                            }
+                        }
                         TvFocusCircleButton(
                             modifier = Modifier
                                 .focusRequester(playFocus)
@@ -587,9 +629,9 @@ internal fun TvCollectionDetailScaffold(
                                 },
                             onClick = {
                                 when {
-                                    isActiveCollectionPlaying -> SongPlayer.pause()
+                                    isActiveCollectionPlaying -> SongPlayer.pauseByListener()
                                     // A paused track from this list resumes where it stopped.
-                                    holdsCurrentSong -> SongPlayer.play()
+                                    isStarted -> SongPlayer.playByListener()
                                     else -> onPlayAll()
                                 }
                             },
@@ -725,6 +767,14 @@ internal fun TvCollectionDetailScaffold(
                 optionsSong = null
                 if (song.album.isNotBlank()) chrome.onOpenAlbum(song.album, song.singer, AlbumPageCache.ofSong(song.spotifyTrackId))
             },
+            onGoToRadio = {
+                optionsSong = null
+                chrome.playerViewModel.findRadio(RadioSeed.song(song.spotifyTrackId, song.title), chrome.onOpenPlaylist)
+            },
+            onStartMix = {
+                optionsSong = null
+                chrome.playerViewModel.startMix(song, context)
+            },
             onGoToShow = {
                 optionsSong = null
                 EpisodeNow.episodeId(song.url)?.let { chrome.playerViewModel.showOf(it, chrome.onOpenShow) }
@@ -786,6 +836,7 @@ private fun TvTrackRow(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.readWhole(song.title, focused),
                     )
                     Spacer(Modifier.height(3.dp))
                     Row(
@@ -801,6 +852,7 @@ private fun TvTrackRow(
                             fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.readWhole(detail, focused),
                         )
                     }
                 }
@@ -858,7 +910,9 @@ internal fun TvTrackOptionsDialog(
     onToggleLike: () -> Unit,
     onGoToArtist: () -> Unit,
     onGoToAlbum: () -> Unit,
+    onGoToRadio: () -> Unit,
     onGoToShow: () -> Unit,
+    onStartMix: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
         // The page behind the menu keeps the track as the control to return to.
@@ -876,8 +930,23 @@ internal fun TvTrackOptionsDialog(
                     TvImage(model = song.coverUri, size = 52.dp, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(52.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(Lang.name(song.title), color = ZiroTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(Lang.name(song.singer), color = ZiroTextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            Lang.name(song.title),
+                            color = ZiroTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.readWhole(song.title, now = true),
+                        )
+                        Text(
+                            Lang.name(song.singer),
+                            color = ZiroTextSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.readWhole(song.singer, now = true),
+                        )
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -885,22 +954,25 @@ internal fun TvTrackOptionsDialog(
                     TvDialogActionRow(if (liked) "Remove from Liked Songs" else "Save to Liked Songs", onToggleLike)
                 }
                 TvDialogActionRow("Play next", onPlayNext)
-                TvDialogActionRow("Add to queue", onAddToQueue)
-                TvPagesOfSong(song.url, song.album, Modifier, onGoToArtist, onGoToAlbum, onGoToShow)
+                TvDialogActionRow("Add to Queue", onAddToQueue)
+                TvPagesOfSong(song.url, song.album, song.spotifyTrackId, Modifier, onGoToArtist, onGoToAlbum, onGoToRadio, onGoToShow)
+                if (song.spotifyTrackId.isNotBlank() && EpisodeNow.episodeId(song.url) == null) TvDialogActionRow("Start your mix", onStartMix)
                 TvDialogActionRow("Close", onDismiss)
             }
         }
     }
 }
 
-/** The rows that open the pages of a song: its artist and album, or the show of an episode. [first] is for the first row. */
+/** The rows that open the pages of a song: its artist, album and radio, or the show of an episode. [first] is for the first row. */
 @Composable
 internal fun TvPagesOfSong(
     url: String?,
     album: String,
+    trackId: String,
     first: Modifier,
     onGoToArtist: () -> Unit,
     onGoToAlbum: () -> Unit,
+    onGoToRadio: () -> Unit,
     onGoToShow: () -> Unit,
 ) {
     if (EpisodeNow.episodeId(url) != null) {
@@ -909,6 +981,7 @@ internal fun TvPagesOfSong(
     }
     Box(first) { TvDialogActionRow("Go to artist", onGoToArtist) }
     if (album.isNotBlank()) TvDialogActionRow("Go to album", onGoToAlbum)
+    if (trackId.isNotBlank()) TvDialogActionRow("Go to song radio", onGoToRadio)
 }
 
 @Composable

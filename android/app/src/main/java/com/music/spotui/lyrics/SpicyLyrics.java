@@ -28,6 +28,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.WindowInsets;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -39,7 +40,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import androidx.core.graphics.Insets;
-import androidx.media3.exoplayer.ExoPlayer;
 import com.music.spotui.BuildConfig;
 import com.music.spotui.cache.BackgroundBudget;
 import com.music.spotui.di.SongPlayer;
@@ -132,6 +132,9 @@ public final class SpicyLyrics extends FrameLayout {
 
     /** The lines beside the cover on the lyrics page of a TV. */
     private final boolean stage;
+
+    /** What lies over the lyrics inside Now Playing; null for the card and the full screen. */
+    private final LyricsRoom room;
 
     private final boolean deferInlineRenderer;
     private boolean attached;
@@ -285,8 +288,16 @@ public final class SpicyLyrics extends FrameLayout {
     public static View build(
             Context context, boolean inline, Runnable action, String title, String artist,
             String album) {
-        SpicyLyrics view = new SpicyLyrics(context, inline);
+        SpicyLyrics view = new SpicyLyrics(context, inline, null);
         view.bind(title, artist, album, action);
+        return view;
+    }
+
+    /** The lines alone, for a page that has the title, the controls and a background itself. */
+    public static View lines(
+            Context context, LyricsRoom room, String title, String artist, String album) {
+        SpicyLyrics view = new SpicyLyrics(context, false, room);
+        view.bind(title, artist, album, () -> {});
         return view;
     }
 
@@ -314,11 +325,12 @@ public final class SpicyLyrics extends FrameLayout {
         if (view instanceof SpicyLyrics) ((SpicyLyrics) view).bind(title, artist, album, action);
     }
 
-    private SpicyLyrics(Context context, boolean inline) {
+    private SpicyLyrics(Context context, boolean inline, LyricsRoom room) {
         super(context);
         this.inline = inline;
-        stage = BuildConfig.IS_TV && !inline;
-        setBackgroundColor(inline ? 0x00000000 : SpicyPalette.seed());
+        this.room = room;
+        stage = room != null || BuildConfig.IS_TV && !inline;
+        setBackgroundColor(inline || room != null ? 0x00000000 : SpicyPalette.seed());
         if (inline) setPadding(dp(16), dp(8), dp(16), dp(24));
         deferInlineRenderer = inline && BackgroundBudget.lowEndDevice(context);
         useNative = true;
@@ -381,7 +393,7 @@ public final class SpicyLyrics extends FrameLayout {
             Context context = getContext();
             beginRenderer(true);
             nativeView = useStudio
-                    ? new StudioLyricsView(context, inline, bridge)
+                    ? new StudioLyricsView(context, inline, bridge, room)
                     : new SpicyNativeLyricsView(context, inline, stage, bridge);
             if (inline) roundCorners(startup);
             addView(nativeView.view(), new LayoutParams(-1, -1));
@@ -958,8 +970,8 @@ public final class SpicyLyrics extends FrameLayout {
     private void loadCover() {
         final String address = SpicyArt.address();
         if (!ready || !SpicyArt.loadable(address)) return;
-        // The native renderer of a TV shows no cover.
-        if (nativeView != null && stage) return;
+        // The classic renderer shows no cover here; the studio takes the colour of sung words from it.
+        if (nativeView != null && stage && !useStudio) return;
         if (address.equals(cover)) {
             if (currentArt != null && address.equals(currentArt.address)) {
                 if (nativeView != null) nativeView.setCover(currentArt);
@@ -997,12 +1009,9 @@ public final class SpicyLyrics extends FrameLayout {
 
     // ---- The position ----
 
-    /** The speed the player plays at, or the chosen speed before a player exists. */
+    /** The speed the song plays at, on this phone or on the device that is the output. */
     private static float playerSpeed() {
-        ExoPlayer player = SongPlayer.INSTANCE.getExoPlayer();
-        return player == null
-                ? SongPlayer.INSTANCE.getPlaybackSpeed()
-                : player.getPlaybackParameters().speed;
+        return SongPlayer.INSTANCE.getPlaybackSpeed();
     }
 
     /** Brings the renderer up to date: settings, song and position. */
@@ -1246,6 +1255,8 @@ public final class SpicyLyrics extends FrameLayout {
             if (active) script("window.active(true)");
         }
         boolean live = active && !sheetHidden();
+        // The classic renderer ends above what lies over it; the studio draws up to it by itself.
+        if (room != null && !useStudio) setPadding(0, 0, 0, Math.round(room.covered()));
         if (live) {
             if (deferredLoad && PlayingTrack.displayedReady(title, artist)) load();
             deferredLoad = false;
@@ -1298,7 +1309,7 @@ public final class SpicyLyrics extends FrameLayout {
 
     /** Shows the lyrics full screen or returns to the normal window; see {@link LyricsSystemBars}. */
     private void fullscreen(boolean full) {
-        if (inline) return;
+        if (inline || room != null) return;
         Activity activity = activity();
         if (activity == null) return;
         bars.show(activity.getWindow().getDecorView(), full);
@@ -1307,12 +1318,12 @@ public final class SpicyLyrics extends FrameLayout {
     }
 
     /**
-     * Gives the full-screen renderer the space the navigation buttons take, so its controls stay
-     * above or beside them. A renderer that does not place its own controls is padded instead.
+     * Gives the full-screen renderer the space that the navigation buttons and a cutout take, so its
+     * controls stay above or beside them. A renderer that does not place its own controls is padded instead.
      */
     private void updateButtonSpace() {
         if (inline) return;
-        Insets space = bars.buttons(this);
+        Insets space = bars.edges(this);
         boolean placed = nativeView != null
                 && nativeView.setNavigationButtons(space.left, space.right, space.bottom);
         if (placed) {
@@ -1328,6 +1339,13 @@ public final class SpicyLyrics extends FrameLayout {
         if (!inline && bars.immersive()) post(this::updateButtonSpace);
     }
 
+    /** A phone turned from one side to the other keeps its size, while its cutout changes sides. */
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        if (!inline && bars.immersive()) post(this::updateButtonSpace);
+        return super.onApplyWindowInsets(insets);
+    }
+
     /**
      * The small card in Now Playing leaves vertical drags to the Now Playing list. A web renderer
      * asks its parents not to take a drag over when it scrolls its page, so on the card that
@@ -1337,6 +1355,13 @@ public final class SpicyLyrics extends FrameLayout {
     public void requestDisallowInterceptTouchEvent(boolean disallow) {
         if (inline && disallow && nativeView == null) return;
         super.requestDisallowInterceptTouchEvent(disallow);
+    }
+
+    /** Draws the lyrics again after another device changed the timing of a song. Main thread. */
+    public static void timingChanged() {
+        for (SpicyLyrics view : new ArrayList<>(ATTACHED)) {
+            if (view.loaded != null) view.publishLyrics();
+        }
     }
 
     /** Lets the card in Now Playing see at once that the full screen opened or closed. */
@@ -1356,7 +1381,7 @@ public final class SpicyLyrics extends FrameLayout {
         NetworkNotice.addConnectivityListener(connectionChanged);
         if (inline) {
             inlineOwner = new WeakReference<>(this);
-        } else {
+        } else if (room == null) {
             fullOwner = new WeakReference<>(this);
             refreshInline();
         }
@@ -1685,9 +1710,9 @@ public final class SpicyLyrics extends FrameLayout {
                     break;
                 case "play":
                     if (PlayingTrack.playing()) {
-                        SongPlayer.INSTANCE.pause();
+                        SongPlayer.INSTANCE.pauseByListener();
                     } else {
-                        SongPlayer.INSTANCE.play();
+                        SongPlayer.INSTANCE.playByListener();
                     }
                     break;
                 case "next":

@@ -25,6 +25,9 @@ object ProviderDefaults {
     /** Stable identifier of the built-in Direct provider. */
     const val DIRECT_ID: String = "direct"
 
+    /** Provider identifier of the linked computer that answers Direct requests when allowed on the phone. */
+    const val COMPUTER_ID: String = "computer"
+
     /** Package identifier of the Monochrome plugin. */
     const val MONOCHROME_ID: String = "com.music.spotui.plugin.monochrome"
 
@@ -55,16 +58,20 @@ object ProviderDefaults {
     /** Package identifier of the NetEase Cloud Music plugin, which plays and saves FLAC or MP3 320 kbps. */
     const val NCM_ID: String = "com.music.spotui.plugin.ncm"
 
+    /** Package identifier of the Stash plugin, which plays FLAC when Lossless is asked for. */
+    const val STASH_ID: String = "com.music.spotui.plugin.stash"
+
     /** Provider identifier of the Lossless FLAC Orpheon package from the extension catalog. */
     const val LOSSLESS_FLAC_ID: String = "orpheon.audio.lossless.flac"
 
     /**
      * The lossless sources first-start setup installs, in the order they lead the lossless tiers
-     * for playback and downloads. Ak1ra is first, then Cyan, Lossless FLAC, ARCOD, Monochrome and
-     * SpotiFLAC. Sources that are not installed are skipped.
+     * for playback and downloads. Ak1ra is first, then Stash, Cyan, Lossless FLAC, ARCOD,
+     * Monochrome and SpotiFLAC. Sources that are not installed are skipped.
      */
     val LOSSLESS_SEED: List<String> = listOf(
         AK1RA_ID,
+        STASH_ID,
         CYAN_ID,
         LOSSLESS_FLAC_ID,
         ARCOD_ID,
@@ -85,6 +92,7 @@ object ProviderDefaults {
         CYAN_ID,
         AK1RA_ID,
         NCM_ID,
+        STASH_ID,
         LOSSLESS_FLAC_ID,
         "orpheon.community.spotiflacbridge",
         // Qobuz (Orpheon) answers with FLAC files only.
@@ -92,12 +100,27 @@ object ProviderDefaults {
     )
 
     /**
-     * Whether [providerId] returns lossless audio. A manifest declaration ([declared]) wins; without
-     * one the known list decides, so a source that only lists `lossless` among its supported
-     * qualities is not taken for a lossless source.
+     * Whether audio of a tier ([PluginContract.Quality.LOSSLESS] or [PluginContract.Quality.ATMOS])
+     * was verified in enough songs of a source. The app measures the audio and sets this.
+     */
+    @Volatile
+    var verified: (providerId: String, tier: String) -> Boolean = { _, _ -> false }
+
+    /**
+     * Whether [providerId] is asked as a lossless source: its audio was verified, its manifest
+     * declares it ([declared]) or, without a declaration, it is on the known list. A source that
+     * only lists `lossless` among its supported qualities is not taken for a lossless source.
      */
     fun returnsLossless(providerId: String, declared: Boolean? = null): Boolean =
-        declared ?: (providerId in KNOWN_LOSSLESS)
+        verified(providerId, PluginContract.Quality.LOSSLESS) || (declared ?: (providerId in KNOWN_LOSSLESS))
+
+    /** Whether the store lists [providerId] as lossless: a declaration alone is not enough, unlike in [returnsLossless]. */
+    fun listedLossless(providerId: String): Boolean =
+        providerId in KNOWN_LOSSLESS || verified(providerId, PluginContract.Quality.LOSSLESS)
+
+    /** Whether [providerId] is asked for Dolby Atmos: it declares it ([declared]) or it was verified. */
+    fun returnsAtmos(providerId: String, declared: Boolean): Boolean =
+        declared || verified(providerId, PluginContract.Quality.ATMOS)
 
     /** True for the tiers that ask for lossless audio. */
     fun isLosslessTier(qualityTier: String?): Boolean = tierClass(qualityTier) == TierClass.LOSSLESS
@@ -118,8 +141,8 @@ object ProviderDefaults {
     }
 
     private fun streamSeed(qualityTier: String?): List<String> = when (tierClass(qualityTier)) {
-        TierClass.LOSSLESS -> LOSSLESS_SEED + listOf(NOTEBURNER_ID, DIRECT_ID, YOUTUBE_ID)
-        TierClass.STANDARD -> listOf(DIRECT_ID, NOTEBURNER_ID, JIOSAAVN_ID, YOUTUBE_ID)
+        TierClass.LOSSLESS -> LOSSLESS_SEED + listOf(NOTEBURNER_ID, DIRECT_ID, COMPUTER_ID, YOUTUBE_ID)
+        TierClass.STANDARD -> listOf(DIRECT_ID, COMPUTER_ID, NOTEBURNER_ID, JIOSAAVN_ID, YOUTUBE_ID)
     }
 
     private fun downloadSeed(qualityTier: String?): List<String> = when (tierClass(qualityTier)) {

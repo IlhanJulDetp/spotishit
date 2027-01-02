@@ -18,7 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.music.spotui.podcast.PodcastProgress
-import com.music.spotui.ui.screens.episodeMeta
+import com.music.spotui.ui.podcast.episodeMeta
 import com.music.spotui.ui.viewmodel.ShowViewModel
 
 /** The page of a podcast show: its episodes with their date and length, newest first. */
@@ -54,6 +54,8 @@ internal fun TvShowScreen(showId: String, showName: String, showViewModel: ShowV
         loading = loading && episodes.isEmpty(),
         songs = remember(episodes) { episodes.map { it.song } },
         chrome = chrome,
+        // A podcast is played from any of its episodes on, so the episode says enough.
+        playsFrom = { shown -> shown.any { it.id == chrome.playerViewModel.currentSongId.value } },
         onPlayAll = { play(0) },
         onShuffleAll = null,
         onPlayIndex = ::play,

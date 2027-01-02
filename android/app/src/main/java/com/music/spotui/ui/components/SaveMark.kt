@@ -39,13 +39,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
+import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.podcast.npv.EpisodeNow
+import com.music.spotui.podcast.rememberEpisodeSaved
 import com.music.spotui.stream.Lang
+import com.music.spotui.vibes.SaveShape
 import com.music.spotui.ui.theme.AppPalette
 import kotlin.math.min
 
@@ -169,6 +175,7 @@ fun SaveButton(
     modifier: Modifier = Modifier,
     off: Color = Color.White,
     on: Color = AppPalette,
+    shape: SaveShape = SaveShape.PLUS,
     onClick: () -> Unit,
 ) {
     val label = Lang.t(if (saved) "Saved" else "Add")
@@ -184,7 +191,13 @@ fun SaveButton(
                 onClick = onClick,
             ),
     ) {
-        SaveMark(saved, size, item = item, off = off, on = on)
+        val glyph = when (shape) {
+            SaveShape.PLUS -> null
+            SaveShape.HEART -> if (saved) MenuGlyphs.HeartFilled else MenuGlyphs.Heart
+            SaveShape.STAR -> if (saved) MenuGlyphs.StarFilled else MenuGlyphs.Star
+        }
+        if (glyph == null) SaveMark(saved, size, item = item, off = off, on = on)
+        else androidx.compose.material3.Icon(glyph, null, Modifier.size(size), tint = if (saved) on else off)
     }
 }
 
@@ -272,4 +285,13 @@ object SaveHaptics {
     /** A song was taken out of a list. */
     @JvmStatic
     fun removed(view: View?) = toggled(view, on = false)
+}
+
+/** The save button of the podcast episode [song]: it saves the episode in "Your Episodes" and opens the save sheet, which a saved one does as well. */
+@Composable
+internal fun EpisodeSaveButton(song: SongsModel, size: Dp, touch: Dp, modifier: Modifier = Modifier, off: Color = Color.White, on: Color = AppPalette, shape: SaveShape = SaveShape.PLUS) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val episode = EpisodeNow.episodeId(song.url) ?: return
+    SaveButton(rememberEpisodeSaved(episode), item = episode, size = size, touch = touch, modifier = modifier, off = off, on = on, shape = shape) { SaveSheet.tap(context, view, song) }
 }

@@ -39,6 +39,8 @@ import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.library.FindText
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.immersive.ImmersiveListHead
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
@@ -73,7 +75,7 @@ private val COLLECTION_GRADIENT = 206.dp
  * gradient from the top of the screen into the page background, the title and [countText] under
  * the back control's row, the [controls] row and the tool chips. The title fades out on its way to
  * the top bar through [collapse]. The header folds away while the find field above it is in use.
- * [details] stand between the count and the controls.
+ * [details] stand between the count and the controls. The Immersive structure shows the [cover], where there is one.
  */
 @Composable
 internal fun CollectionHeader(
@@ -85,20 +87,22 @@ internal fun CollectionHeader(
     toolScroll: ScrollState,
     onCountClick: (() -> Unit)? = null,
     details: (@Composable () -> Unit)? = null,
+    cover: (@Composable (Modifier) -> Unit)? = null,
     controls: @Composable () -> Unit,
 ) {
     val background = pageBackground()
     // While the find field above the header is in use the header folds away, as a playlist's
     // does, so the matching songs start right under the field.
-    val folded = PlaylistFindState.isActive()
+    val folded = collapse.find.active
     Column(
         Modifier
-            .acrossPage()
+            .acrossPage(toEdge = true)
             .fillMaxWidth()
             .then(if (folded) Modifier.height(0.dp).clipToBounds() else Modifier)
             .collapseHeader(collapse),
     ) {
-        Column(
+        if (immersive) ImmersiveListHead(title, collapse, look.palette, cover, facts = countText, onFacts = onCountClick, details = details, controls = controls)
+        else Column(
             Modifier
                 .fillMaxWidth()
                 .drawWithCache {
@@ -106,7 +110,7 @@ internal fun CollectionHeader(
                     val brush = Brush.verticalGradient(listOf(look.top, background), startY = 0f, endY = end)
                     onDrawBehind { drawRect(brush) }
                 }
-                .insidePage()
+                .insidePage(toEdge = true)
                 .statusBarsPadding(),
         ) {
             // The top bar draws the back control in the row above the title (PlaylistTopBar).
@@ -135,7 +139,7 @@ internal fun CollectionHeader(
         }
         PlaylistToolChips(
             tools,
-            Modifier.insidePage().padding(top = 16.dp, bottom = 10.dp).collapseTools(collapse),
+            Modifier.insidePage(toEdge = true).padding(top = 16.dp, bottom = 10.dp).collapseTools(collapse),
             scroll = toolScroll,
         )
     }
@@ -296,7 +300,7 @@ internal fun byExtension(entries: List<LocalEntry>, filter: String?): List<Local
 }
 
 /**
- * Plays a list kept on the phone. A current song that is playing pauses and a paused one resumes;
+ * Plays a list kept on the phone. While the music comes from [list], it pauses or goes on;
  * otherwise [songs] become the queue and playback starts at the first song, or at a random playable
  * one while shuffle is on, with [list] as the playing context.
  */
@@ -306,14 +310,14 @@ internal fun playOrToggleCollection(
     list: PhoneList,
     context: Context,
 ) {
-    val current = songs.any { it.id == playerViewModel.currentSongId.value }
+    val current = playerViewModel.playsFrom(songs, list)
     val playing = playerViewModel.currentSongPlayingState.value
     when {
-        current && playing -> SongPlayer.pause()
-        current -> SongPlayer.play()
+        current && playing -> SongPlayer.pauseByListener()
+        current -> SongPlayer.playByListener()
         songs.isNotEmpty() -> {
             val start = PlaybackTransitionGuard.startIndex(songs, PlaybackTransitionGuard.skipUnavailable()).coerceAtLeast(0)
-            playCollectionFrom(playerViewModel, songs, start, list, context)
+            playCollectionFrom(playerViewModel, songs, start, list, context, fromTap = false)
         }
     }
 }
@@ -325,13 +329,17 @@ internal fun playCollectionFrom(
     index: Int,
     list: PhoneList,
     context: Context,
+    fromTap: Boolean = true,
 ) {
     val song = songs.getOrNull(index) ?: return
-    SongPlayer.registerSongs(songs)
-    playerViewModel.updateQueue(songs)
-    playerViewModel.nameStartedList(list)
-    SongPlayer.playChosen(song.url, context)
-    playerViewModel.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, list.name)
+    val playNow = {
+        SongPlayer.registerSongs(songs)
+        playerViewModel.updateQueue(songs)
+        playerViewModel.nameStartedList(list)
+        SongPlayer.playChosen(song.url, context)
+        playerViewModel.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, list.name)
+    }
+    if (fromTap) com.music.spotui.ui.components.SongTapAsk.handle(song, playNow) else playNow()
 }
 
 /** "1 song" or "12 songs". */

@@ -91,21 +91,10 @@ final class QualityPages {
         return name(WIFI_KEY);
     }
 
-    private String name(String key) {
+    /** The name of the quality that the setting [key] is on. */
+    String name(String key) {
         int index = Arrays.asList(QUALITY_VALUES).indexOf(qualityValue(key));
         return QUALITY_NAMES[index < 0 ? 1 : index];
-    }
-
-    /** The value of a Quality row: the quality and the source asked first at it. */
-    String summary(String key) {
-        String name = name(key);
-        try {
-            String tier = QualityOrder.tierFor(storedQuality(key));
-            String first = QualityOrder.first(context, isDownloadKey(key), tier);
-            if (first != null) return Lang.t(name) + " · " + Lang.format("{} first", first);
-        } catch (Throwable ignored) {
-        }
-        return name;
     }
 
     /** The choice ("128", "320" or "lossless") that is stored for the setting [key]. */
@@ -227,6 +216,7 @@ final class QualityPages {
         SourceOrganizer.append(
                 context, content, downloads, tier, downloads ? null : key, rebuild);
         if (!downloads) {
+            if (QualityOrder.losslessTier(tier)) appendAtmos();
             appendStrictOrder(QualityOrder.losslessTier(tier));
         } else if (QualityOrder.losslessTier(tier)) {
             appendBestQuality();
@@ -263,6 +253,16 @@ final class QualityPages {
         settings.navigateOut(
                 LOSSLESS_STORE,
                 () -> PluginsActivity.open(context, PluginsActivity.ROUTE_LOSSLESS));
+    }
+
+    private void appendAtmos() {
+        SettingsKit.switchRow(
+                SettingsKit.group(content),
+                null,
+                "Dolby Atmos",
+                LosslessSources.INSTANCE.anyAtmos() ? "" : "No extension has it yet",
+                SourceRules.atmos(context),
+                (button, checked) -> SourceRules.setAtmos(context, checked));
     }
 
     private void appendStrictOrder(boolean losslessOrder) {

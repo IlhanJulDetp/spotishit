@@ -17,6 +17,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.music.spotui.cache.DeferredStreamDataSource
 
 /**
  * How the player retries a failed request for an extension's stream.
@@ -27,13 +28,15 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
  * asked, while the extension's server kept answering with an error status. When the server
  * answers with an error status (an HTTP 4xx or 5xx response), this policy retries once after
  * [RETRY_AFTER_SERVER_ERROR_MS], which also gives an expired address one fresh lookup, and then
- * ends the attempt so the next source in the order takes over. Other failures, such as a dropped
- * connection, keep the default retries.
+ * ends the attempt so the next source in the order takes over. A cached beginning that belongs to
+ * another file stays wrong however often it is tried, so it is not retried at all. Other failures,
+ * such as a dropped connection, keep the default retries.
  */
 @OptIn(UnstableApi::class)
 class ExtensionStreamRetryPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
-        retryDelayMs(serverStatus(loadErrorInfo.exception), loadErrorInfo.errorCount)
+        if (DeferredStreamDataSource.isOutdatedCopy(loadErrorInfo.exception)) C.TIME_UNSET
+        else retryDelayMs(serverStatus(loadErrorInfo.exception), loadErrorInfo.errorCount)
             ?: super.getRetryDelayMsFor(loadErrorInfo)
 
     companion object {

@@ -11,6 +11,7 @@
 package com.music.spotui.extensions
 
 import android.content.Context
+import com.music.spotui.orpheon.OrpheonManifest
 import com.music.spotui.orpheon.OrpheonPackage
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.api.PluginContract
@@ -24,6 +25,7 @@ import com.music.spotui.plugin.host.discovery.CompatibilityResult
 import com.music.spotui.plugin.host.discovery.DiscoveredPlugin
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.plugin.host.trust.PluginApprovalState
+import com.music.spotui.plugins.SpotishitPlugins
 
 /**
  * The rows of the Extensions screens: the installed extensions, everything that can be installed, and
@@ -34,6 +36,7 @@ internal class ExtensionListings(
     private val catalogs: CatalogStore,
     private val conditions: ExtensionConditions,
     private val accounts: ExtensionAccounts,
+    private val finder: ExtensionFinder?,
     private val chartsEnabled: Boolean,
 ) {
     /**
@@ -72,16 +75,22 @@ internal class ExtensionListings(
         val bundleIds = sandboxed.mapTo(mutableSetOf()) { it.pluginId }
         val apkListings = others.filter { it.pluginId !in bundleIds }.distinctBy { it.pluginId }
             .map { plugin -> ofApk(host, plugin, statuses[plugin.pluginId]) }
-        val scriptListings = OrpheonRuntime.installedPackages().map(::ofScriptPackage)
+        val scriptListings = OrpheonRuntime.installedPackages().map { pkg ->
+            ofScriptPackage(pkg, entryById["${OrpheonRuntime.PROVIDER_PREFIX}${pkg.manifest.id}"])
+        }
 
+        val installed = (scriptListings + bundleListings).associateBy { it.id }
+        val discover = discover(catalog, offered, installed, host.compatibilityChecker)
+        val listed = discover.mapTo(HashSet()) { it.id }
+        val stars = finder?.stars().orEmpty()
+        fun List<ExtensionListing>.withStars() = map { one ->
+            ExtensionRepository.namedIn(one.origin)?.let { stars[it.page.lowercase()] }?.let { one.copy(stars = it) } ?: one
+        }
         return ExtensionsState(
-            installed = bundleListings + scriptListings + apkListings.filter { it.enabled },
-            discover = discover(
-                catalog,
-                offered,
-                (scriptListings + bundleListings).associateBy { it.id },
-                host.compatibilityChecker,
-            ),
+            installed = (bundleListings + scriptListings + apkListings.filter { it.enabled }).withStars(),
+            discover = discover.withStars(),
+            found = foundListings(finder?.found.orEmpty().filter { it.id !in listed && catalog?.revoked?.ids?.contains(it.id) != true }, installed)
+                .withStars(),
             advanced = apkListings,
         )
     }
@@ -172,7 +181,7 @@ internal class ExtensionListings(
             hostAccounts = entry.hostAccounts.ifEmpty { preview?.hostAccounts.orEmpty() },
             origin = entry.origin,
             category = entry.category,
-            lossless = ProviderDefaults.returnsLossless(entry.id, entry.lossless),
+            lossless = ProviderDefaults.listedLossless(entry.id),
             setup = ExtensionSetups.resolve(entry.id, null, entry.setup),
         )
     }
@@ -219,16 +228,65 @@ internal class ExtensionListings(
             hasSettings = plugin.hasCapability(PluginContract.Capability.CAP_SETTINGS_SCHEMA),
             publisherName = publisherName,
             publisherKind = ExtensionPublisherKind.Unverified,
-            lossless = ProviderDefaults.returnsLossless(plugin.pluginId, plugin.declaresLossless),
+            lossless = ProviderDefaults.listedLossless(plugin.pluginId),
         )
     }
 
-    private fun ofScriptPackage(pkg: OrpheonPackage): ExtensionListing {
-        val manifest = pkg.manifest
-        val providerId = "${OrpheonRuntime.PROVIDER_PREFIX}${manifest.id}"
+    /** The row of the installed [pkg], which the catalog lists as [entry] or not at all. */
+    private fun ofScriptPackage(pkg: OrpheonPackage, entry: CatalogEntry?): ExtensionListing {
+        val providerId = "${OrpheonRuntime.PROVIDER_PREFIX}${pkg.manifest.id}"
         val enabled = OrpheonRuntime.isEnabled(providerId)
-        val loadError = OrpheonRuntime.engineFor(providerId)?.loadError()
-        val author = manifest.author.ifBlank { "Orpheon" }
+        val problem = conditions.revoked[providerId] ?: OrpheonRuntime.engineFor(providerId)?.loadError()
+        val newer = catalogs.newerEntry(pkg)?.version ?: finder?.updateFor(pkg)?.manifest?.version
+        return ofManifest(pkg.manifest, author = "Orpheon").copy(
+            iconUrl = OrpheonRuntime.iconFile(pkg)?.toURI()?.toString(),
+            version = pkg.manifest.version,
+            latestVersion = newer ?: pkg.manifest.version,
+            phase = conditions.inFlight[providerId] ?: when {
+                problem != null -> ExtensionPhase.Broken(problem)
+                newer != null -> ExtensionPhase.UpdateAvailable(newer)
+                else -> ExtensionPhase.Installed
+            },
+            enabled = enabled,
+            statusText = problem ?: if (enabled) "Ready" else "Off",
+            hasSettings = pkg.manifest.settings.isNotEmpty(),
+            keepsFailing = SpotishitPlugins.host?.dispatcher?.sourceTimings?.keepsFailing(providerId) == true,
+            // Only packages from the signed catalog have been reviewed; one installed from an
+            // address is shown as unverified.
+            publisherKind = if (OrpheonRuntime.installedFromCatalog(pkg)) {
+                ExtensionPublisherKind.Community
+            } else {
+                ExtensionPublisherKind.Unverified
+            },
+            origin = PackageOrigin.of(pkg)?.repository?.page ?: entry?.origin ?: "Orpheon extension (${pkg.manifest.id})",
+        )
+    }
+
+    /**
+     * The rows of [found]. Of several extensions with the same id only one can be installed; that one,
+     * or else the first, has the row with the id, and the others get rows that name their repository too.
+     */
+    private fun foundListings(found: List<FoundExtension>, installed: Map<String, ExtensionListing>): List<ExtensionListing> =
+        found.groupBy { it.id }.flatMap { (id, sameId) ->
+            val present = installed[id]
+            val first = sameId.firstOrNull { it.repository.page.equals(present?.origin, ignoreCase = true) } ?: sameId.first()
+            sameId.map {
+                if (it === first) present ?: ofFound(it) else ofFound(it).copy(id = id + SAME_ID_MARK + it.repository.path)
+            }
+        }
+
+    private fun ofFound(extension: FoundExtension): ExtensionListing =
+        ofManifest(extension.manifest, extension.repository.owner).copy(
+            iconUrl = extension.iconUrl,
+            screenshots = listOfNotNull(extension.bannerUrl),
+            updatedAt = extension.updatedAt.take(10),
+            origin = extension.repository.page,
+        )
+
+    /** The row of the script package that [manifest] describes and that is not installed. */
+    private fun ofManifest(manifest: OrpheonManifest, author: String): ExtensionListing {
+        val providerId = "${OrpheonRuntime.PROVIDER_PREFIX}${manifest.id}"
+        val publisher = manifest.author.ifBlank { author }
         val tagline = manifest.description.lineSequence().firstOrNull()?.take(90)
             ?.takeIf { it.isNotBlank() }
             ?: "Orpheon extension"
@@ -237,38 +295,24 @@ internal class ExtensionListings(
             name = manifest.name,
             tagline = tagline,
             description = manifest.description.ifBlank { tagline },
-            author = author,
-            iconUrl = OrpheonRuntime.iconFile(pkg)?.toURI()?.toString(),
+            author = publisher,
+            iconUrl = null,
             brandColor = 0xFF2BB3A3L,
-            version = manifest.version,
+            version = null,
             latestVersion = manifest.version,
             sizeBytes = null,
-            features = buildSet {
-                if (manifest.hasAction("audio.source")) add(ExtensionFeature.Play)
-                if (manifest.hasAction("download.source")) add(ExtensionFeature.Download)
-                if (manifest.hasAction("lyrics.provide") || manifest.hasAction("lyrics.romanize")) {
-                    add(ExtensionFeature.Lyrics)
-                }
-                if (BLOCK_ACTIONS.any(manifest::hasAction)) add(ExtensionFeature.Blocks)
-                if (manifest.hasAction("ui.style")) add(ExtensionFeature.Look)
-            },
+            features = featuresOf(manifest),
             sites = manifest.networkHosts,
             kind = ExtensionKind.Sandboxed,
-            phase = if (loadError != null) ExtensionPhase.Broken(loadError) else ExtensionPhase.Installed,
-            enabled = enabled,
+            phase = conditions.inFlight[providerId] ?: ExtensionPhase.NotInstalled(available = true),
+            enabled = false,
             account = ExtensionAccount.NotNeeded,
-            statusText = loadError ?: if (enabled) "Ready" else "Off",
-            hasSettings = manifest.settings.isNotEmpty(),
-            publisherName = author,
-            // Only packages from the signed catalog have been reviewed; one installed from an
-            // address is shown as unverified.
-            publisherKind = if (OrpheonRuntime.installedFromCatalog(pkg)) {
-                ExtensionPublisherKind.Community
-            } else {
-                ExtensionPublisherKind.Unverified
-            },
-            origin = "Orpheon extension (${manifest.id})",
-            lossless = ProviderDefaults.returnsLossless(providerId),
+            statusText = null,
+            hasSettings = false,
+            publisherName = publisher,
+            publisherKind = ExtensionPublisherKind.Unverified,
+            installs = installs(providerId, 0L),
+            lossless = ProviderDefaults.listedLossless(providerId),
         )
     }
 
@@ -281,13 +325,20 @@ internal class ExtensionListings(
         pluginApiVersion = maxOf(hostApiVersion, minHostApi),
         pluginMinHostApiVersion = minHostApi,
     ) is CompatibilityResult.Compatible
+}
 
-    private companion object {
-        /** The actions of script packages that add something to the app's own pages. */
-        val BLOCK_ACTIONS = listOf(
-            "home.sections", "search.provide", "menu.items", "player.buttons", "trackinfo.provide", "webview.page",
-        )
-    }
+/** The actions of script packages that add something to the app's own pages. */
+private val BLOCK_ACTIONS = listOf(
+    "home.sections", "search.provide", "menu.items", "player.buttons", "trackinfo.provide", "webview.page",
+)
+
+/** The features that the actions of a script package stand for. */
+internal fun featuresOf(manifest: OrpheonManifest): Set<ExtensionFeature> = buildSet {
+    if (manifest.hasAction("audio.source")) add(ExtensionFeature.Play)
+    if (manifest.hasAction("download.source")) add(ExtensionFeature.Download)
+    if (manifest.hasAction("lyrics.provide") || manifest.hasAction("lyrics.romanize")) add(ExtensionFeature.Lyrics)
+    if (BLOCK_ACTIONS.any(manifest::hasAction)) add(ExtensionFeature.Blocks)
+    if (manifest.hasAction("ui.style")) add(ExtensionFeature.Look)
 }
 
 /** The features that the capabilities in [mask] stand for. */

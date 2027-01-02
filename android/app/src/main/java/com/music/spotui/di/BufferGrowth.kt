@@ -34,6 +34,31 @@ internal class BufferGrowth(startedAt: Long) {
         private const val REBUFFER_SILENCE_MS = 7_000L
         private const val REBUFFER_MOST_MS = 60_000L
 
+        /** With less audio left than this, no new audio for [DRY_MS] means that the song is about to stop. */
+        private const val LOW_MS = 5_000L
+        private const val DRY_MS = 3_000L
+
+        /** With less audio left than this, a copy that is not as good is better than silence. */
+        private const val LAST_MS = 2_000L
+        private const val SHORTEST_LOOK_MS = 500L
+        private const val LONGEST_LOOK_MS = 10_000L
+
+        /**
+         * How long a playing song with [aheadMs] of audio left can go without a look at its stream.
+         * The looks are close together from [DRY_MS] before the audio can be low.
+         */
+        fun nextLookMs(aheadMs: Long): Long =
+            (aheadMs - LOW_MS - DRY_MS).coerceIn(SHORTEST_LOOK_MS, LONGEST_LOOK_MS)
+
+        /** Whether a playing song with [aheadMs] of audio left, the last of which arrived [sinceGrowthMs] ago, is about to stop. */
+        fun runsDry(aheadMs: Long, sinceGrowthMs: Long): Boolean = aheadMs <= LOW_MS && isStuck(sinceGrowthMs)
+
+        /** Whether that song has so little audio left that it cannot wait for its stream any longer. */
+        fun isLastMoment(aheadMs: Long): Boolean = aheadMs <= LAST_MS
+
+        /** Whether a stream whose last audio arrived [sinceGrowthMs] ago has stopped, rather than being slow or just asked for another part. */
+        fun isStuck(sinceGrowthMs: Long): Boolean = sinceGrowthMs >= DRY_MS
+
         /** Whether a song that ran out of audio [elapsedMs] ago has failed, when the last audio arrived [sinceGrowthMs] ago. */
         fun rebufferFailed(elapsedMs: Long, sinceGrowthMs: Long): Boolean =
             elapsedMs >= REBUFFER_MOST_MS || elapsedMs >= REBUFFER_LIMIT_MS && sinceGrowthMs >= REBUFFER_SILENCE_MS

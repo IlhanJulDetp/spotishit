@@ -18,6 +18,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.music.spotui.orpheon.OrpheonAuthHost
 import com.music.spotui.plugin.api.sandbox.ExtensionStorage
+import com.music.spotui.plugin.api.v1.PluginStatus
+import com.music.spotui.plugin.host.PluginHostResult
 import com.music.spotui.plugin.host.discovery.DiscoveredPlugin
 import com.music.spotui.plugins.SpotishitPlugins
 import com.music.spotui.stream.Lang
@@ -26,7 +28,9 @@ import com.music.spotui.update.AppNoticeKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -43,6 +47,9 @@ import java.util.concurrent.ConcurrentHashMap
  * reported that it needs a new check, stays hidden; when the widget waits for the listener or the
  * check does not finish, a notice offers it, and a tap on the notice opens the page at once. The
  * widget is only ever pressed by the listener.
+ *
+ * An extension that says when its result expires ([KEY_AUTH_EXPIRES_AT]) gets its next check, out
+ * of sight, [RENEW_BEFORE_MS] before that, so the music it plays is not interrupted.
  */
 object AutomaticChecks {
     private const val TAG = "SpotishitCheck"
@@ -67,7 +74,13 @@ object AutomaticChecks {
      * Pause after a check the app started on its own needed the listener, so the notice that
      * offers it is not repeated every few minutes.
      */
-    private const val QUIET_PAUSE_AFTER_NOTICE_MS = 2L * 60L * 60L * 1_000L
+    private const val NOTICE_PAUSE_MS = 2L * 60L * 60L * 1_000L
+
+    /** Shortest time between two checks the app starts on its own while the last one failed. */
+    private const val QUIET_RETRY_MS = 30L * 60L * 1_000L
+
+    /** How long before its end a result is renewed. */
+    internal const val RENEW_BEFORE_MS = 2L * 60L * 60L * 1_000L
 
     /** How long the notice offering the check stays up, so the listener has time to tap it. */
     private const val ACTION_NOTICE_MS = 10_000L
@@ -76,7 +89,7 @@ object AutomaticChecks {
     private const val OFFER_GRACE_MS = 3_000L
 
     /** How long a check waits for an extension to prepare its runtime start address. */
-    private const val RUNTIME_URL_WAIT_MS = 4_000L
+    private const val RUNTIME_URL_WAIT_MS = 8_000L
 
     /** Time between two reads of the runtime start address. */
     private const val RUNTIME_URL_RETRY_MS = 150L
@@ -84,7 +97,8 @@ object AutomaticChecks {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lastQuietStart = ConcurrentHashMap<String, Long>()
-    private val quietPausedUntil = ConcurrentHashMap<String, Long>()
+    private val noticePausedUntil = ConcurrentHashMap<String, Long>()
+    private val failedQuietly = ConcurrentHashMap.newKeySet<String>()
 
     /** Extensions whose check the app runs out of sight now (main thread only). */
     private var quietNow: Set<String> = emptySet()
@@ -97,23 +111,42 @@ object AutomaticChecks {
     }
 
     /**
-     * Runs, out of sight, the checks that installed extensions wait for; called whenever the
-     * store's listings change. An extension that is off is skipped, and so is one that has not run
+     * Runs, out of sight, the checks that installed extensions wait for or will need soon; called
+     * whenever the store's listings change and when the app comes to the front. An extension that is off is skipped, and so is one that has not run
      * since the app started: it is checked when it is used. [runQuietly] keeps its limits:
-     * the app must be in front, one quiet start per extension per [QUIET_INTERVAL_MS], and none
-     * for [QUIET_PAUSE_AFTER_NOTICE_MS] after a check needed the listener, whose "Run check"
-     * button is then shown instead.
+     * the app must be in front, and one quiet start per extension per [QUIET_INTERVAL_MS], or per
+     * [QUIET_RETRY_MS] after a check that failed, whose "Run check" button is then shown instead.
      */
     fun runDue(context: Context, installed: List<ExtensionListing>) {
         val statuses = SpotishitPlugins.host?.bindingManager?.latestStatuses?.value ?: return
         for (listing in installed) {
-            if (!listing.browserCheck || !listing.needsAction || !listing.enabled || listing.id in quietNow) continue
-            if (statuses[listing.id] != null) runQuietly(context, listing.id)
+            if (!listing.browserCheck || !listing.enabled || listing.id in quietNow || statuses[listing.id] == null) continue
+            if (listing.needsAction || endsSoon(expiry(listing.id), System.currentTimeMillis())) runQuietly(context, listing.id)
         }
     }
 
+    /**
+     * Records that the listener used a control of [extensionId], such as the one that forgets its
+     * session, so the check that follows does not wait for the pauses between automatic checks.
+     */
+    fun listenerActed(extensionId: String) {
+        lastQuietStart.remove(extensionId)
+        noticePausedUntil.remove(extensionId)
+        failedQuietly.remove(extensionId)
+    }
+
+    /** True while a result that ends at [expiry] is still good and is to be renewed at [now]; 0 for an unknown end. */
+    internal fun endsSoon(expiry: Long, now: Long): Boolean = expiry > now && expiry - now < RENEW_BEFORE_MS
+
+    private fun expiry(id: String): Long = runCatching {
+        SpotishitPlugins.host?.bundleRepository?.storageBrokerFor(id)?.getString(KEY_AUTH_EXPIRES_AT, null)?.toLongOrNull()
+    }.getOrNull() ?: 0L
+
     /** Storage key an extension writes its prepared start address to (see `signInRuntimeUrl`). */
     internal const val KEY_AUTH_START_URL = "spotishit.auth.start_url"
+
+    /** Storage key an extension writes the end of its check's result to, as epoch milliseconds in a text. */
+    internal const val KEY_AUTH_EXPIRES_AT = "spotishit.auth.expires_at"
 
     /** True when [plugin]'s sign-in is a browser check that needs no account. */
     @JvmStatic
@@ -141,7 +174,8 @@ object AutomaticChecks {
 
     /**
      * Runs [extensionId]'s check without showing it, when the app is in front, no other page is
-     * open and no quiet check for this extension started within [QUIET_INTERVAL_MS].
+     * open and no quiet check for this extension started within [QUIET_INTERVAL_MS], or within
+     * [QUIET_RETRY_MS] when that one failed.
      */
     fun runQuietly(context: Context, extensionId: String) {
         val plugin = pluginFor(extensionId) ?: return
@@ -151,8 +185,8 @@ object AutomaticChecks {
             if (OrpheonAuthHost.busy()) return@Runnable
             val now = SystemClock.elapsedRealtime()
             val last = lastQuietStart[extensionId]
-            if (last != null && now - last < QUIET_INTERVAL_MS) return@Runnable
-            if (now < (quietPausedUntil[extensionId] ?: 0L)) return@Runnable
+            val pause = if (extensionId in failedQuietly) QUIET_RETRY_MS else QUIET_INTERVAL_MS
+            if (last != null && now - last < pause) return@Runnable
             lastQuietStart[extensionId] = now
             open(app, plugin, quiet = true)
         }
@@ -174,17 +208,14 @@ object AutomaticChecks {
         waitedMs: Long = 0L,
     ): Boolean {
         if (OrpheonAuthHost.busy()) return false
-        val url = startUrlFor(plugin)
+        // Some extensions prepare a short-lived verification address themselves, off the main thread.
+        // They are asked for it first, because the one they stored may have ended meanwhile.
+        val prepares = plugin.signInRuntimeUrl && plugin.signInUrl.isNullOrBlank()
+        val url = if (prepares && waitedMs == 0L) null else startUrlFor(plugin)
         if (url == null) {
-            // Some extensions prepare a short-lived verification address off the main thread, so
-            // it can be missing for a moment after the check is requested.
-            if (plugin.signInRuntimeUrl && plugin.signInUrl.isNullOrBlank() && waitedMs < RUNTIME_URL_WAIT_MS) {
-                main.postDelayed({
-                    if (OrpheonAuthHost.busy()) return@postDelayed
-                    if (!open(app, plugin, quiet, visible, waitedMs + RUNTIME_URL_RETRY_MS)) {
-                        onStartUnavailable(app, plugin, quiet)
-                    }
-                }, RUNTIME_URL_RETRY_MS)
+            if (prepares && waitedMs < RUNTIME_URL_WAIT_MS) {
+                val again = { open(app, plugin, quiet, visible, waitedMs + RUNTIME_URL_RETRY_MS) }
+                if (waitedMs == 0L) askForAddress(plugin) { main.post { again() } } else main.postDelayed({ again() }, RUNTIME_URL_RETRY_MS)
                 return true
             }
             onStartUnavailable(app, plugin, quiet)
@@ -225,6 +256,26 @@ object AutomaticChecks {
         return opened
     }
 
+    /**
+     * Starts [plugin] and asks for its status, upon which it prepares the address of its check and drops one that
+     * has ended, and calls [then]. The extension writes the address after its answer, so it is kept running until
+     * the address is there; otherwise it could be closed as idle before that when several others are in use.
+     */
+    private fun askForAddress(plugin: DiscoveredPlugin, then: () -> Unit) {
+        val bindings = SpotishitPlugins.host?.bindingManager ?: return then()
+        scope.launch {
+            bindings.holdLease(plugin.pluginId, 2 * RUNTIME_URL_WAIT_MS).use {
+                bindings.execute<PluginStatus>(plugin, "check_address", RUNTIME_URL_WAIT_MS) { session ->
+                    val status = session.root.status ?: session.initialStatus
+                    bindings.recordStatus(plugin.pluginId, status)
+                    PluginHostResult.Success(status)
+                }
+                then()
+                withTimeoutOrNull(RUNTIME_URL_WAIT_MS) { while (startUrlFor(plugin) == null) delay(RUNTIME_URL_RETRY_MS) }
+            }
+        }
+    }
+
     /** The page to open for [plugin]: its runtime address when it prepares one, else its fixed one. */
     private fun startUrlFor(plugin: DiscoveredPlugin): String? {
         if (plugin.signInRuntimeUrl) {
@@ -260,7 +311,8 @@ object AutomaticChecks {
         }
         if (url != null) {
             Log.i(TAG, "$id: browser check finished")
-            quietPausedUntil.remove(id)
+            noticePausedUntil.remove(id)
+            failedQuietly.remove(id)
             if (!quiet) AppNotice.success(Lang.format("{}'s browser check passed", name))
             val cookies = payload["cookies"] as? String
             val userAgent = payload["userAgent"] as? String
@@ -270,6 +322,9 @@ object AutomaticChecks {
         val error = payload["error"]?.toString().orEmpty()
         Log.i(TAG, "$id: browser check ended without a result: $error")
         if (error == "closed") return
+        if (quiet) failedQuietly.add(id)
+        // A result that is only being renewed is still good, so nothing is asked of the listener yet.
+        if (quiet && endsSoon(expiry(id), System.currentTimeMillis())) return
         if (quiet && appInFront()) {
             offerCheck(app, id, name)
         } else if (!quiet) {
@@ -284,7 +339,9 @@ object AutomaticChecks {
      * extension's own page has a "Run check" button, so no notice covers its rows.
      */
     private fun offerCheck(app: Context, id: String, name: String) {
-        quietPausedUntil[id] = SystemClock.elapsedRealtime() + QUIET_PAUSE_AFTER_NOTICE_MS
+        val now = SystemClock.elapsedRealtime()
+        if (now < (noticePausedUntil[id] ?: 0L)) return
+        noticePausedUntil[id] = now + NOTICE_PAUSE_MS
         val text = Lang.format("{} needs a quick browser check", name)
         // The check often ends while the player moves the song on to another source. The notice
         // waits a moment, so it is not shown when that other source has started the song.

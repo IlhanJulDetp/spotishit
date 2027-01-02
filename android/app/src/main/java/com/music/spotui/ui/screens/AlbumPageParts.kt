@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,11 +53,18 @@ import com.music.spotui.data.entity.AlbumArtist
 import com.music.spotui.data.entity.AlbumDetails
 import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.home.homeEdge
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.DateText
 import com.music.spotui.ui.components.AppModalBottomSheet
+import com.music.spotui.ui.components.CardText
 import com.music.spotui.ui.components.LeanArtwork
+import com.music.spotui.ui.components.tallestText
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ShelfHeading
+import com.music.spotui.ui.immersive.immersive
+import com.music.spotui.ui.immersive.pressedInImmersive
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroSurface
 import com.music.spotui.ui.theme.ZiroTextPrimary
@@ -172,9 +180,11 @@ internal fun AlbumFooter(details: AlbumDetails?, songs: List<SongsModel>) {
         listOf(count, spotifyDurationText(songs)).filter { it.isNotBlank() }.joinToString(" • ")
     }
     val credits = remember(details) { details?.creditLines().orEmpty() }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
-        if (date.isNotEmpty()) Text(date, color = ZiroTextPrimary, fontSize = 13.sp)
-        Text(length, color = ZiroTextPrimary, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+    val side = if (immersive) Gutter else 16.dp
+    val ink = if (immersive) ZiroTextSecondary else ZiroTextPrimary
+    Column(Modifier.fillMaxWidth().padding(start = side, end = side, top = 14.dp)) {
+        if (date.isNotEmpty()) Text(date, color = ink, fontSize = 13.sp)
+        Text(length, color = ink, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
         if (credits.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             credits.forEach { line ->
@@ -215,7 +225,7 @@ internal fun ReleaseRow(
     onOpen: (AlbumsModel) -> Unit,
 ) {
     Column(modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp)) {
+        if (immersive) ShelfHeading(title, onOpen = onShowAll) else Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp)) {
             Text(
                 title,
                 color = ZiroTextPrimary,
@@ -236,43 +246,50 @@ internal fun ReleaseRow(
             )
         }
         Spacer(Modifier.height(10.dp))
+        val textHeight = tallestText(releases, 150.dp) {
+            listOf(CardText(Lang.name(it.name), 13f, 17f, weight = FontWeight.Medium), CardText(detail(it), 12f, atMost = 1))
+        }
         LazyRow(
-            modifier = Modifier.acrossPage(),
-            contentPadding = pagePadding(side = 16.dp),
+            modifier = Modifier.acrossPage(toEdge = true),
+            contentPadding = pagePadding(side = homeEdge, toEdge = true),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             items(releases, key = { it.id }) { release ->
+                val touch = remember { MutableInteractionSource() }
                 Column(
                     Modifier
+                        .pressedInImmersive(touch)
                         .width(150.dp)
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOpen(release) },
+                        .clickable(interactionSource = touch, indication = null) { onOpen(release) },
                 ) {
                     GlideImage(
                         model = release.coverUri,
                         contentDescription = null,
-                        modifier = Modifier.size(150.dp).clip(LookUi.round(4f)),
+                        modifier = Modifier.size(150.dp).clip(LookUi.round(if (immersive) 10f else 4f)),
                         contentScale = ContentScale.Crop,
                         loading = placeholder(com.music.spotui.ui.components.artworkSkeleton()),
                         failure = placeholder(com.music.spotui.ui.components.ArtworkSkeleton.failed),
                         requestBuilderTransform = LeanArtwork.transform,
                     )
-                    Text(
-                        Lang.name(release.name),
-                        color = ZiroTextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        lineHeight = 17.sp,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Text(
-                        detail(release),
-                        color = ZiroTextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                    Column(Modifier.heightIn(min = 10.dp + textHeight)) {
+                        Text(
+                            Lang.name(release.name),
+                            color = ZiroTextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            lineHeight = 17.sp,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Text(
+                            detail(release),
+                            color = ZiroTextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
         }

@@ -83,10 +83,17 @@ class QualityOrderTest {
     @Test
     fun withoutAPluginHostThereIsNoOrderToShowOrChange() {
         assertTrue(QualityOrder.rows(context, false, PluginContract.Quality.HIGH).isEmpty())
-        assertEquals(null, QualityOrder.first(context, true, PluginContract.Quality.LOSSLESS))
+        assertTrue(QualityOrder.rows(context, true, PluginContract.Quality.LOSSLESS).isEmpty())
         assertFalse(QualityOrder.move(context, false, PluginContract.Quality.HIGH, 0, 1))
         assertFalse(QualityOrder.directFirst(context))
         QualityOrder.setDirectFirst(context, true)
+    }
+
+    @Test
+    fun theFirstSourceWithoutLosslessAudioIsWhereDirectGoes() {
+        fun row(id: String, lossless: Boolean) = QualityOrder.Row(id, id, id, lossless, false, false)
+        val mixed = listOf(row("flac", true), row("aac", false), row("stash", true))
+        assertEquals(1, QualityOrder.front(mixed, PluginContract.Quality.LOSSLESS))
     }
 
     @Test

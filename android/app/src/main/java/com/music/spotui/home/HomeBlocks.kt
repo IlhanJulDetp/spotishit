@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,6 +74,11 @@ import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.DateText
+import com.music.spotui.ui.components.CardText
+import com.music.spotui.ui.components.tallestText
+import com.music.spotui.ui.immersive.Gutter
+import com.music.spotui.ui.immersive.ShelfHeading
+import com.music.spotui.ui.immersive.immersive
 import com.music.spotui.ui.nowplaying.NowPlayingPane
 import com.music.spotui.ui.components.redrawnAlone
 import com.music.spotui.vibes.PageStyles
@@ -96,6 +102,7 @@ import java.time.temporal.ChronoUnit
 /** A row title on Home with an optional action on the right ("See all"). */
 @Composable
 internal fun HomeBlockTitle(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    if (immersive) return ShelfHeading(Lang.t(title), Modifier.padding(top = 16.dp), onOpen = onAction)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 8.dp),
@@ -135,22 +142,28 @@ internal fun NewReleasesRow(navController: NavController, albums: List<AlbumsMod
     HomeBlockTitle("New releases", "See all") {
         navController.navigate(com.music.spotui.releases.NEW_RELEASES_ROUTE) { launchSingleTop = true }
     }
+    val shown = albums.take(12)
+    val width = homeCard().width - 14.dp
+    val lineHeight = tallestText(shown, width) { listOf(CardText(releaseLine(it), 12f, 15f)) }
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = homeEdge),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         flingBehavior = com.music.spotui.vibes.rememberStageFling(),
     ) {
-        items(albums.take(12), key = { "nr:" + it.id }) { album ->
-            ReleaseTile(album, width = homeCard().width - 14.dp) {
+        items(shown, key = { "nr:" + it.id }) { album ->
+            ReleaseTile(album, width, lineHeight) {
                 navController.navigate(albumRoute(album.name, album.artists, album.time, album.spotifyId))
             }
         }
     }
 }
 
-/** One release: cover, name, and kind · artist · when. */
+private fun releaseLine(album: AlbumsModel): String =
+    listOfNotNull(releaseKind(album.type), Lang.name(album.artists).takeIf { it.isNotBlank() }, releaseWhen(album.time)).joinToString(" · ")
+
+/** One release: cover, name, and kind · artist · when, which takes [lineHeight] at least. */
 @Composable
-internal fun ReleaseTile(album: AlbumsModel, width: Dp, onClick: () -> Unit) {
+internal fun ReleaseTile(album: AlbumsModel, width: Dp, lineHeight: Dp = 0.dp, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     Column(
@@ -169,15 +182,15 @@ internal fun ReleaseTile(album: AlbumsModel, width: Dp, onClick: () -> Unit) {
         Text(
             Lang.name(album.name),
             color = ZiroTextPrimary,
-            fontSize = 13.sp,
+            fontSize = homeCard().title.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
         Text(
-            listOfNotNull(releaseKind(album.type), Lang.name(album.artists).takeIf { it.isNotBlank() }, releaseWhen(album.time))
-                .joinToString(" · "),
+            releaseLine(album),
+            modifier = Modifier.heightIn(min = lineHeight),
             color = ZiroTextSecondary,
             fontSize = 12.sp,
             maxLines = 2,
@@ -235,7 +248,7 @@ internal fun NowPlayingCard(navController: NavController) {
     val clock = rememberSyncedProgressClock(playing = playing, songId = songId)
     Column(
         modifier = Modifier
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = if (immersive) Gutter else 12.dp, vertical = 6.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(GridBackground.copy(alpha = 0.92f))
@@ -256,7 +269,7 @@ internal fun NowPlayingCard(navController: NavController) {
                 playing = playing,
                 size = 40.dp,
                 onPrevious = { player.playPreviousSong(player.queue.value, context) },
-                onToggle = { if (playing) SongPlayer.pause() else SongPlayer.play() },
+                onToggle = { if (playing) SongPlayer.pauseByListener() else SongPlayer.playByListener() },
                 onNext = { player.playNextSongs(player.queue.value, context) },
             )
         }
@@ -396,7 +409,7 @@ internal fun MinimalPlayer(navController: NavController, modifier: Modifier = Mo
                 size = 64.dp,
                 big = true,
                 onPrevious = { player.playPreviousSong(player.queue.value, context) },
-                onToggle = { if (playing) SongPlayer.pause() else SongPlayer.play() },
+                onToggle = { if (playing) SongPlayer.pauseByListener() else SongPlayer.playByListener() },
                 onNext = { player.playNextSongs(player.queue.value, context) },
             )
             Spacer(Modifier.height(18.dp))

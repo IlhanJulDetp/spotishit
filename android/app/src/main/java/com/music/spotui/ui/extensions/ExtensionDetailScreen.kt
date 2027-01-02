@@ -57,6 +57,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.music.spotui.extensions.AutomaticChecks
 import com.music.spotui.extensions.ExtensionAccount
 import com.music.spotui.extensions.ExtensionAttention
 import com.music.spotui.extensions.ExtensionFeature
@@ -86,6 +88,7 @@ import com.music.spotui.extensions.ExtensionListing
 import com.music.spotui.extensions.ExtensionPhase
 import com.music.spotui.extensions.ExtensionStore
 import com.music.spotui.extensions.ExtensionTexts
+import com.music.spotui.extensions.SAME_ID_MARK
 import com.music.spotui.orpheon.OrpheonPages
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.orpheon.OrpheonSetting
@@ -107,6 +110,7 @@ import com.music.spotui.ui.plugins.PluginDetailInfo
 import com.music.spotui.ui.plugins.PluginDetailState
 import com.music.spotui.ui.plugins.PluginDetailStateHolder
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.toWindowEdge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -144,20 +148,23 @@ internal fun ExtensionDetailBody(
     onOpenDebug: (String) -> Unit = {},
 ) {
     // Messages this extension writes itself are shown while its page is open (ExtensionAttention).
-    DisposableEffect(extensionId) {
-        ExtensionAttention.pageOpened(extensionId)
-        onDispose { ExtensionAttention.pageClosed(extensionId) }
+    val ownId = extensionId.substringBefore(SAME_ID_MARK)
+    DisposableEffect(ownId) {
+        ExtensionAttention.pageOpened(ownId)
+        onDispose { ExtensionAttention.pageClosed(ownId) }
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by store.state.collectAsState()
     val listing = remember(state, extensionId) {
-        (state.installed + state.discover + state.advanced).firstOrNull { it.id == extensionId }
+        val all = state.installed + state.discover + state.found + state.advanced
+        // One of several with the same id has the id itself as soon as it is installed.
+        all.firstOrNull { it.id == extensionId } ?: all.firstOrNull { it.id == ownId }
     }
     val host = SpotishitPlugins.host
     val holder = remember(host) { host?.let(::PluginDetailStateHolder) }
     val detail = holder?.state?.collectAsState()?.value
-    KeepDetailRead(extensionId, listing, holder, detail)
+    KeepDetailRead(ownId, listing, holder, detail)
     val technicalOpen = rememberSaveable { mutableStateOf(false) }
     val questions = remember { DetailQuestions() }
     if (listing == null) {
@@ -173,15 +180,18 @@ internal fun ExtensionDetailBody(
     val actions = remember(context, scope, store, holder, listing.id) { DetailActions(context, scope, store, holder, listing.id) }
     val texts = rememberPageTexts(listing, allSettings)
     val installed = listing.phase !is ExtensionPhase.NotInstalled
+    val downloads by produceState<Long?>(null, listing.origin) { value = store.downloads(listing.origin) }
 
     CompositionLocalProvider(LocalExtensionText provides texts.translate) {
         StoreStatusScrim(ZiroBackground, resetKey = extensionId) {
             LazyColumn(
                 modifier = Modifier
+                    .toWindowEdge()
                     .fillMaxSize()
                     .background(ZiroBackground),
                 contentPadding = pagePadding(
                     bottom = bottomChromeInset() + 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                    toEdge = true,
                 ),
             ) {
                 item(key = "hero") {
@@ -212,8 +222,9 @@ internal fun ExtensionDetailBody(
                         )
                     }
                 }
-                if (listing.browserCheck && installed && issue?.fix != ExtensionIssues.Fix.RUN_CHECK) {
-                    item(key = "browser_check") { BrowserCheckSection(onRun = actions::signIn) }
+                // Nothing is left to do while the last check's result is good.
+                if (listing.browserCheck && !listing.browserCheckPassed && installed && issue?.fix != ExtensionIssues.Fix.RUN_CHECK) {
+                    item(key = "browser_check") { BrowserCheckSection(running = listing.id in quietChecks, onRun = actions::signIn) }
                 }
                 // The colour of this extension's name in Now Playing's quality badge, for extensions that play.
                 if (installed && ExtensionFeature.Play in listing.features) {
@@ -235,7 +246,7 @@ internal fun ExtensionDetailBody(
                     }
                 }
                 // What the extension does and where it comes from, after actionable controls.
-                item(key = "about") { AboutSection(listing) }
+                item(key = "about") { AboutSection(listing, downloads) }
                 item(key = "privacy") { PrivacySection(listing, onOpenDangerousMode) }
                 if (installed) item(key = "debug_console") { DebugSection(listing.id, onOpen = { onOpenDebug(listing.id) }) }
                 item(key = "technical_details") { TechnicalSection(listing, detail?.detail, technicalOpen) }
@@ -345,9 +356,12 @@ internal class DetailActions(
 
     fun saveText(setting: SettingItem, value: String) = change { updateString(id, setting.key, value) }
 
-    fun run(action: SettingItem) = change { invokeAction(id, action.key) }
+    fun run(action: SettingItem) {
+        AutomaticChecks.listenerActed(id)
+        change { invokeAction(id, action.key) }
+    }
 
-    fun openAddress(address: String) = openSettingAddress(context, address)
+    fun openAddress(address: String) = openAddress(context, address)
 
     /** Opens the settings page of an extension that is an app of its own. */
     fun openSettings(info: PluginDetailInfo?) {
@@ -524,7 +538,7 @@ private fun DetailDialogs(
         DetailConfirmDialog(
             title = Lang.t("Allow Spotify account access?"),
             body = Lang.format(
-                "Installing {} will automatically turn on \"Allow extensions account credentials\" in Extensions > Advanced, giving extensions that declare it read-only access to your active Spotify session without another login.",
+                "Installing {} will automatically turn on \"Allow extensions account credentials\" in Extensions > Settings, giving extensions that declare it read-only access to your active Spotify session without another login.",
                 name,
             ),
             confirmLabel = Lang.t("Install"),
@@ -587,17 +601,6 @@ private fun settingOpenUrl(item: SettingItem): String? {
     val raw = item.extras.getString(PluginContract.SettingExtra.OPEN_URL)?.trim().orEmpty()
     val uri = runCatching { android.net.Uri.parse(raw) }.getOrNull() ?: return null
     return raw.takeIf { uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() }
-}
-
-/** Opens an address an extension's setting names in the listener's browser. */
-private fun openSettingAddress(context: Context, address: String) {
-    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(address))
-    if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        com.music.spotui.update.AppNotice.show(context, Lang.t("No browser found"))
-    }
 }
 
 @Composable
@@ -999,6 +1002,7 @@ private fun ExtensionFixCard(
                     ExtensionIssues.Fix.SIGN_IN -> StorePill(Lang.t("Sign in"), primary = true, onClick = onSignIn)
                     ExtensionIssues.Fix.RUN_CHECK -> StorePill(Lang.t("Run check"), primary = true, onClick = onSignIn)
                     ExtensionIssues.Fix.SET_UP -> Unit
+                    ExtensionIssues.Fix.REMOVE -> StorePill(Lang.t("Remove"), primary = false, danger = true, onClick = onRemove)
                     ExtensionIssues.Fix.OPEN -> if (listing.phase !is ExtensionPhase.Broken) {
                         StorePill(Lang.t("Debug console"), primary = false, onClick = onOpenDebug)
                     }

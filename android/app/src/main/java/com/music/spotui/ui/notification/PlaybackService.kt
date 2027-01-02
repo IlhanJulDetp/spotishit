@@ -40,7 +40,9 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.music.spotui.MainActivity
+import com.music.spotui.audio.dac.DacVolume
 import com.music.spotui.auto.CarConnection
+import com.music.spotui.device.Autoplay
 import com.music.spotui.auto.CarLink
 import com.music.spotui.auto.CarQueue
 import com.music.spotui.data.api.HomeCache
@@ -62,6 +64,8 @@ import com.music.spotui.lyrics.SpicyNotification
 import com.music.spotui.play.LikeBus
 import com.music.spotui.play.ListEnd
 import com.music.spotui.play.PreviousSong
+import com.music.spotui.power.AppExit
+import com.music.spotui.power.CloseAfterPause
 import com.music.spotui.stream.Controls
 import com.music.spotui.stream.CrossfadeStart
 import com.music.spotui.stream.PlaybackCommands
@@ -83,6 +87,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -282,6 +287,7 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == Intent.ACTION_MEDIA_BUTTON) ForegroundWatch.startedByKey(this)
+        if (intent?.action == Autoplay.ACTION) Autoplay.started(this, serviceScope, widgetControls::resume, widgetControls::playList)
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -331,9 +337,12 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         createSession(base)
         // A Cast speaker's state changes reach the session through the wrapper (see SpeakerCast).
         com.music.spotui.cast.SpeakerCast.onSessionChange = { sessionPlayer?.castChanged() }
+        // A DAC that the app drives itself has a volume of its own, which the volume keys change.
+        serviceScope.launch { DacVolume.level.drop(1).collect { sessionPlayer?.volumeChanged() } }
         attachLockGlow()
         followPlayerSwaps()
         SongPlayer.onStartChanged = { sessionPlayer?.startChanged() }
+        com.music.spotui.audio.PauseFade.onPauseReported = { sessionPlayer?.pauseReported() }
         syncSessionPlayer()
         SpotifyWebPlayer.onPlaybackSourceAvailable = null
         followWebPlayer()
@@ -421,7 +430,8 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
     private fun followRepeatAndQueue() {
         serviceScope.launch {
             snapshotFlow { currentSongState.trackRepeat.value }
-                .collect {
+                .collect { mode ->
+                    Log.i(TAG, "repeat mode $mode")
                     if (!showingWeb) {
                         sessionPlayer?.notifyRepeatModeChanged()
                     }
@@ -451,9 +461,10 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
     private fun followPlayState() {
         serviceScope.launch {
             snapshotFlow { currentSongState.playingState.value }
-                .collect {
+                .collect { playing ->
                     com.music.spotui.lockscreen.LockGlowPublisher.playbackChanged()
                     ForegroundWatch.playbackChanged()
+                    closeAfterPause.playbackChanged(playing)
                     // The listening samplers stop while nothing plays; this starts them again.
                     com.music.spotui.replay.PlaybackObserver.poke()
                     com.music.spotui.play.PlayHistory.playbackChanged()
@@ -475,8 +486,10 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
 
     /** Takes over the state of the app's own player and goes on when a song ends in it. */
     private fun followNativePlayer() {
-        SongPlayer.setOnNativePlayingChanged { playing ->
+        SongPlayer.setOnNativePlayingChanged { told ->
             serviceScope.launch {
+                // At the end of a song the next one can already play by the time this runs.
+                val playing = told || SongPlayer.isPlaying()
                 if (!SpotifyWebPlayer.ownsPlayback) {
                     currentSongState.updatePlayingState(playing)
                     currentSongState.updatePreparingState(!playing && SongPlayer.isBufferingOrLoading())
@@ -534,8 +547,9 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         mediaSession?.player?.let(::watchPlayingState)
     }
 
-    /** Lets the live wallpaper follow the player and the current song. */
+    /** Lets the lock screen player and the live wallpaper follow the player and the current song. */
     private fun attachLockGlow() {
+        com.music.spotui.lockscreen.LockPlayer.attach(this)
         com.music.spotui.lockscreen.LockGlowPublisher.attach(this, { mediaSession?.player }, { covers.load() }) {
             val title = currentSongState.title.value
             // The queue entry carries the catalog ID and length; the player may still hold the
@@ -561,14 +575,16 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
             if (!showingWeb) {
                 mediaSession?.let { session ->
                     SpicyNotification.begin()
-                    session.player = wrap(newPlayer)
-                    watchPlayingState(newPlayer)
+                    val wrapped = wrap(newPlayer)
+                    session.player = wrapped
+                    watchPlayingState(wrapped)
                 }
                 currentSongState.updatePlayingState(newPlayer.isPlaying)
                 currentSongState.updatePreparingState(SongPlayer.isBufferingOrLoading())
             }
             strayWebAudio.scheduleCheck()
             com.music.spotui.lyrics.SpicyIdle.playbackChanged()
+            com.music.spotui.abloop.AbLoops.playerChanged()
         }
     }
 
@@ -745,9 +761,14 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
     private fun wrap(base: Player): ForwardingPlayer =
         SessionPlayer(base, this).also { sessionPlayer = it }
 
-    override fun skip(forward: Boolean) = if (forward) advance(true) else previous()
+    override fun skip(forward: Boolean) {
+        if (if (forward) com.music.spotui.room.RoomGate.interceptNext() else com.music.spotui.room.RoomGate.interceptPrevious()) return
+        if (forward) advance(true) else previous()
+    }
 
-    override fun previousSong() = advance(false)
+    override fun previousSong() {
+        if (!com.music.spotui.room.RoomGate.interceptPrevious()) advance(false)
+    }
 
     /** The Previous button (see [PreviousSong]). A followed device decides by its own position. */
     private fun previous() {
@@ -767,7 +788,10 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         preparedWebTransitionKey = null
         // A Next or Previous the listener asked for (no expected song: not an automatic advance)
         // counts as a choice at the request, whichever path below plays it.
-        if (expectedCurrentSongId == null) currentSongState.noteUserSelection()
+        if (expectedCurrentSongId == null) {
+            currentSongState.noteUserSelection()
+            currentSongState.endRepeatCount()
+        }
         if (expectedCurrentSongId == null && com.music.spotui.connect.RemoteFollow.forwardSkip(forward)) return
         if (expectedCurrentSongId == null && forward && CrossfadeStart.finishBlend()) return
 
@@ -796,6 +820,7 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         // whose other rows are unavailable therefore stops instead of replaying the same row.
         val automatic = expectedCurrentSongId != null
         val currentId = currentSongState.songId.value
+        val fromRow = currentSongState.currentRow()
         val queue = currentSongState.queue.value
         val excluded = if (automatic) setOf(currentId) else emptySet()
         // The list ends after its last playable row, and starts at its first, unless Repeat list is
@@ -811,6 +836,11 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
             excluded,
             wrap = currentSongState.repeatList,
         )
+        if (automatic && forward && Tune.consumeSkippedAhead(currentSongState, fromRow, selection?.index ?: -1)) {
+            com.music.spotui.ui.screens.SleepTimerChanges.count++
+            cueStoppedNext(selection)
+            return
+        }
         if (selection == null && forward) {
             if (ListEnd.reachedEnd(currentSongState, applicationContext, automatic)) return
             selection = PlaybackTransitionGuard.adjacent(
@@ -854,8 +884,47 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         currentSongState.updatePlayingState(true)
         // Repeat starts the song from its beginning; a restore point or start target held for it
         // (from a handoff or a recovery) does not apply.
+        com.music.spotui.abloop.AbLoops.newPlay()
         SongPlayer.discardRestorePoint(song.url)
         SongPlayer.playSong(song.url, applicationContext)
+    }
+
+    override fun stopAfterCurrentSong() {
+        if (Tune.consumeSongStop(currentSongState)) stopAfterSong(currentSongState.songId.value)
+    }
+
+    private fun stopAfterSong(expectedSongId: Int) {
+        com.music.spotui.ui.screens.SleepTimerChanges.count++
+        val queue = currentSongState.queue.value
+        val selection = PlaybackTransitionGuard.adjacent(
+            queue,
+            expectedSongId,
+            currentSongState.songIndex.value,
+            forward = true,
+            skip = PlaybackTransitionGuard.skipUnavailable(),
+            excluded = setOf(expectedSongId),
+            wrap = currentSongState.repeatList,
+        )
+        cueStoppedNext(selection)
+    }
+
+    private fun cueStoppedNext(selection: PlaybackTransitionGuard.Selection?) {
+        if (selection == null) {
+            ListEnd.stop(currentSongState, applicationContext)
+            return
+        }
+        if (SpotifyWebPlayer.ownsPlayback) SpotifyWebPlayer.abandonPlayback()
+        val next = selection.song
+        SongPlayer.cueAfterListEnd(next.url)
+        currentSongState.updateSongState(
+            next.coverUri,
+            next.title,
+            next.singer,
+            false,
+            next.id,
+            selection.index,
+            next.album,
+        )
     }
 
     private fun handleNativePlaybackEnded(completed: SongPlayer.NativePlaybackIdentity) {
@@ -888,6 +957,15 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         if (isAutoDownloadAfterPlayEnabled(applicationContext)) {
             Log.d(TAG, "auto-download after play id=$expectedSongId")
             SongPlayer.autoDownloadAfterPlayback(song, applicationContext)
+        }
+
+        if (currentSongState.replaysLeft.value > 0 && currentSongState.consumeTrackReplay()) {
+            replayCurrent(expectedSongId)
+            return
+        }
+        if (Tune.consumeSongStop(currentSongState)) {
+            stopAfterSong(expectedSongId)
+            return
         }
 
         if (webPlayback &&
@@ -1241,7 +1319,7 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
                     if (controller.packageName != packageName) {
                         return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
                     }
-                    if (currentSongState.playingState.value) SongPlayer.pause() else SongPlayer.play()
+                    if (currentSongState.playingState.value) SongPlayer.pauseByListener() else SongPlayer.playByListener()
                     0
                 }
 
@@ -1453,24 +1531,39 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
     /** True once the listener swiped the app away and the app is closing (see [onTaskRemoved]). */
     private var closingCompletely = false
 
+    /** Closes the app a while after a pause when it was swiped away while music played. */
+    private val closeAfterPause by lazy {
+        CloseAfterPause(this) { if (!isInUse() && !playsHere() && !AppExit.hasOpenPage(this)) closeCompletely() }
+    }
+
     /**
      * The listener swiped Spotishit away from the recent apps. Music that plays on this phone goes
-     * on, with its notification. While it is paused, the app closes completely: the position is
-     * saved, the service and its session end, and the app's processes exit, so nothing keeps
-     * working in the background. The app also stays while a car shows the session or the sound
+     * on, with its notification, and the app closes when it has been paused for a while. While it is
+     * paused, the app closes completely. The app also stays while a car shows the session or the sound
      * plays on another device (a TV, a speaker or a watch), because the phone's app list is then not what
      * the listener is closing.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val remote = com.music.spotui.tvsync.TvCast.active || com.music.spotui.cast.SpeakerCast.active ||
-            com.music.spotui.wear.WearHook.watchPlays()
-        if (carActive || remote) {
-            super.onTaskRemoved(rootIntent)
-            return
+        when {
+            isInUse() -> super.onTaskRemoved(rootIntent)
+            playsHere() -> closeAfterPause.swipedAway()
+            else -> closeCompletely()
         }
-        // Another Spotify device that is only shown here needs no app.
-        val plays = SongPlayer.playingOrStarting() || SongPlayer.isBufferingOrLoading()
-        if (plays && !com.music.spotui.connect.RemoteFollow.live) return
+    }
+
+    /** Whether a car shows the session or the sound plays on another device. */
+    private fun isInUse(): Boolean = carActive || com.music.spotui.tvsync.TvCast.active ||
+        com.music.spotui.cast.SpeakerCast.active || com.music.spotui.wear.WearHook.watchPlays()
+
+    /** Whether music plays or loads on this phone. Another Spotify device that is only shown here needs no app. */
+    private fun playsHere(): Boolean =
+        (SongPlayer.playingOrStarting() || SongPlayer.isBufferingOrLoading()) && !com.music.spotui.connect.RemoteFollow.live
+
+    /**
+     * Saves the position and ends the service, its session and the app's processes, so nothing keeps
+     * working in the background.
+     */
+    private fun closeCompletely() {
         closingCompletely = true
         // Another Spotify device that is only shown here plays on.
         com.music.spotui.connect.RemoteFollow.release()
@@ -1478,7 +1571,7 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         com.music.spotui.di.ResumePoint.saveNow()
         pauseAllPlayersAndStopSelf()
         // A controller that stays bound keeps the service from stopping; the app closes anyway.
-        com.music.spotui.power.AppExit.closeAfterStop(applicationContext, delayMs = 2_500L)
+        AppExit.closeAfterStop(applicationContext, delayMs = 2_500L)
     }
 
     override fun onDestroy() {
@@ -1497,9 +1590,11 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         SessionAnnouncements.unwatch()
         PhoneCovers.onAskAgain = null
         com.music.spotui.lockscreen.LockGlowPublisher.detach(this)
+        com.music.spotui.lockscreen.LockPlayer.detach(this)
         strayWebAudio.cancel()
         SpicyNotification.detach(this)
         ForegroundWatch.detach(this)
+        closeAfterPause.stop()
         spotifyShuffleSuccessorFallback?.cancel()
         spotifyShuffleSuccessorFallback = null
         serviceScope.cancel()
@@ -1507,6 +1602,7 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         SpotishitWidgets.playbackStopped(this)
         SongPlayer.onPlayerSwapped = null
         SongPlayer.onStartChanged = null
+        com.music.spotui.audio.PauseFade.onPauseReported = null
         SongPlayer.setOnNativePlayingChanged(null)
         SongPlayer.setOnNativePlaybackEnded(null)
         SpotifyWebPlayer.onPlaybackSourceAvailable = null
@@ -1532,6 +1628,6 @@ class PlaybackService : MediaLibraryService(), PlaybackCommands {
         bitmapLoaderExecutor?.shutdown()
         bitmapLoaderExecutor = null
         super.onDestroy()
-        if (closingCompletely) com.music.spotui.power.AppExit.closeAfterStop(applicationContext)
+        if (closingCompletely) AppExit.closeAfterStop(applicationContext)
     }
 }

@@ -167,6 +167,9 @@ class LikedSongsViewModel @Inject constructor(
         currentSongState.replaceQueueByUser(songs, SpotifyPlaybackContext.likedSongs())
     }
 
+    /** Whether the music plays from Liked Songs; see [CurrentSongState.playsFrom]. */
+    fun playsFrom(songs: List<SongsModel>): Boolean = currentSongState.playsFrom(songs, SpotifyPlaybackContext.likedSongs())
+
     /** Keeps the queue when it plays from [songs] already; see [CurrentSongState.continueList]. */
     fun continueList(songs: List<SongsModel>) = currentSongState.continueList(songs, SpotifyPlaybackContext.likedSongs())
 
@@ -182,7 +185,7 @@ class LikedSongsViewModel @Inject constructor(
 
     /** Pause/resume global playback (the header play button stays visible while playing). */
     fun setPlaying(playing: Boolean) {
-        if (playing) SongPlayer.play() else SongPlayer.pause()
+        if (playing) SongPlayer.playByListener() else SongPlayer.pauseByListener()
     }
 
     fun updateSongState(coverUri: String, title: String, singer: String, playingState: Boolean, songId: Int, songIndex: Int = 0, album: String = "") {

@@ -31,9 +31,12 @@ import com.music.spotui.data.preferences.setLibraryCustomOrder
 import com.music.spotui.data.preferences.setLibraryPlaylistFilterActive
 import com.music.spotui.data.preferences.setLibrarySortOrder
 import com.music.spotui.data.preferences.setPodcastSortOrder
+import com.music.spotui.desk.DeskOrder
 import com.music.spotui.podcast.Podcasts
 import com.music.spotui.podcast.ShowDates
 import com.music.spotui.podcast.ShowInfo
+import com.music.spotui.ui.immersive.immersive
+import kotlinx.coroutines.flow.drop
 
 /**
  * What the listener chose on the Library page: filters, search, order, and an order that is being
@@ -49,10 +52,14 @@ internal class LibraryView(
     ownerName: MutableState<String>,
     sortName: MutableState<String>,
     podcastSortName: MutableState<String>,
+    everything: MutableState<Boolean>,
 ) {
     var searchActive by searchActive
     var query by query
     var sortSheetOpen by sortSheetOpen
+
+    /** Whether the Immersive structure lists every entry instead of showing its front. */
+    var everything by everything
     private var filterName by filterName
     private var ownerName by ownerName
     private var sortName by sortName
@@ -73,6 +80,15 @@ internal class LibraryView(
 
     val editing: Boolean get() = draftOrder != null
 
+    /** Whether the front of the Immersive structure is shown, which leads to all lists. */
+    val front: Boolean get() = immersive && !everything && filter == LibraryFilter.ALL && !searchActive && query.isBlank() && !editing
+
+    /** Goes back to that front. */
+    fun toFront() {
+        everything = false
+        clearFilter()
+    }
+
     /** The keys the entries are put in the order of; empty for the order they come in. */
     val order: List<String>
         get() = draftOrder ?: if (sortOrder == LibrarySortOrder.CUSTOM) customOrder else emptyList()
@@ -87,7 +103,14 @@ internal class LibraryView(
 
     private fun showFilter(chosen: LibraryFilter) {
         filterName = chosen.name
-        setLibraryPlaylistFilterActive(context, chosen == LibraryFilter.PLAYLISTS)
+        if (!immersive) setLibraryPlaylistFilterActive(context, chosen == LibraryFilter.PLAYLISTS)
+        ownerName = PlaylistOwnerFilter.ALL.name
+    }
+
+    /** Shows only what is downloaded while the app is [on] Offline mode, and the filter from before afterwards. */
+    fun offline(on: Boolean) {
+        if (!on && filter != LibraryFilter.DOWNLOADED) return
+        filterName = (if (on) LibraryFilter.DOWNLOADED else firstFilter(context)).name
         ownerName = PlaylistOwnerFilter.ALL.name
     }
 
@@ -137,6 +160,11 @@ internal class LibraryView(
         draftOrder = null
     }
 
+    /** A linked computer changed the saved order. */
+    fun readOrder() {
+        customOrder = getLibraryCustomOrder(context)
+    }
+
     fun restoreDefaultOrder() {
         customOrder = emptyList()
         sortName = LibrarySortOrder.RECENTS.name
@@ -148,6 +176,9 @@ internal class LibraryView(
         LibrarySortOrder.entries.firstOrNull { it.name == name } ?: LibrarySortOrder.RECENTS
 }
 
+/** The filter the Library opens with. */
+private fun firstFilter(context: Context) = if (!immersive && isLibraryPlaylistFilterActive(context)) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
+
 /** The choices of the Library page; those that are not settings survive the page being left as well. */
 @Composable
 internal fun rememberLibraryView(context: Context): LibraryView {
@@ -155,29 +186,29 @@ internal fun rememberLibraryView(context: Context): LibraryView {
     val searchActive = rememberSaveable { mutableStateOf(false) }
     val query = rememberSaveable { mutableStateOf("") }
     val filterName = rememberSaveable {
-        mutableStateOf((if (isLibraryPlaylistFilterActive(context)) LibraryFilter.PLAYLISTS else LibraryFilter.ALL).name)
+        mutableStateOf(firstFilter(context).name)
     }
     val ownerName = rememberSaveable { mutableStateOf(PlaylistOwnerFilter.ALL.name) }
     val sortName = rememberSaveable { mutableStateOf(getLibrarySortOrder(context)) }
     val podcastSortName = rememberSaveable { mutableStateOf(getPodcastSortOrder(context)) }
-    return remember { LibraryView(context, searchActive, query, sortSheetOpen, filterName, ownerName, sortName, podcastSortName) }
+    val everything = rememberSaveable { mutableStateOf(false) }
+    val view = remember { LibraryView(context, searchActive, query, sortSheetOpen, filterName, ownerName, sortName, podcastSortName, everything) }
+    LaunchedEffect(view) { DeskOrder.taken.drop(1).collect { view.readOrder() } }
+    return view
 }
 
 /**
  * The followed podcast shows in [order], or null before they were read. They are read from the
- * account at most every few minutes; their newest episodes only for the order that needs them.
+ * account at most every few minutes, and so are the days of their [latest] episodes.
  */
 @Composable
-internal fun rememberFollowedShows(order: LibrarySortOrder): List<ShowInfo>? {
+internal fun rememberFollowedShows(order: LibrarySortOrder, latest: Map<String, Long>): List<ShowInfo>? {
     val context = LocalContext.current
     val followed by Podcasts.followed.collectAsState()
-    val latestEpisodes by ShowDates.latest.collectAsState()
-    val shows = remember(followed, order, latestEpisodes) {
-        followed?.let { sortedShows(it, order, latestEpisodes) }
-    }
-    LaunchedEffect(order == LibrarySortOrder.UPDATED) {
-        Podcasts.refreshFollowed(context)
-        if (order == LibrarySortOrder.UPDATED) ShowDates.refresh(context)
-    }
+    val shows = remember(followed, order, latest) { followed?.let { sortedShows(it, order, latest) } }
+    LaunchedEffect(Unit) { Podcasts.refreshFollowed(context) }
+    // A podcast that was followed just now gets its date as well.
+    val ids = remember(followed) { followed?.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(ids) { if (ids != null) ShowDates.refresh(context) }
     return shows
 }

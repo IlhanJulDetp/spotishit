@@ -74,10 +74,13 @@ import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.R
 import com.music.spotui.di.PhoneList
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.home.homeEdge
+import com.music.spotui.queue.SavedQueues
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.SongOptionsSheet
 import com.music.spotui.ui.components.SongSwipeRow
+import com.music.spotui.ui.components.SongTapAsk
 import com.music.spotui.ui.components.choice
 import com.music.spotui.ui.components.rememberPermissionQuestion
 import com.music.spotui.ui.components.themedBackground
@@ -94,22 +97,33 @@ import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import kotlin.math.ceil
 
-/** Starts playback of [songs] from [startIndex] using the native local-file path. */
+/**
+ * Starts playback of [songs] from [startIndex] using the native local-file path. [fromTap] is false
+ * for a button that plays the whole list, which never asks (see [SongTapAsk]).
+ */
 fun playLocalSongs(
     songs: List<LocalSong>,
     startIndex: Int,
     playerViewModel: PlayerViewModel,
     context: Context,
+    fromTap: Boolean = true,
 ) {
     if (songs.isEmpty()) return
     val index = startIndex.coerceIn(0, songs.lastIndex)
+    if (fromTap && SongTapAsk.enabled()) {
+        SongTapAsk.handle(songs[index].toSongsModel()) { playLocalSongs(songs, index, playerViewModel, context, fromTap = false) }
+        return
+    }
     val models = songs.map { it.toSongsModel() }
     val selected = models[index]
     SongPlayer.registerSongs(models)
     // Starting local files is a new list the listener chose, so a pick that is still loading its
     // list does not replace it; the queue keeps the shuffle and repeat settings.
-    SongPlayer.currentState()?.noteUserChoice()
-    playerViewModel.restoreQueue(models, null, playerViewModel.shuffleState.value, playerViewModel.trackRepeat.value)
+    val state = SongPlayer.currentState()
+    val replaced = state?.let { SavedQueues.replacedBy(it, models, null) }
+    state?.noteUserChoice()
+    playerViewModel.restoreQueue(models, null, playerViewModel.shuffleState.value, playerViewModel.keptRepeat)
+    SavedQueues.keep(replaced)
     playerViewModel.nameStartedList(PhoneList("Local Files", Routes.Library.route))
     playerViewModel.updateSongState(
         selected.coverUri,
@@ -127,7 +141,7 @@ fun playLocalSongs(
 @Composable
 internal fun LocalChips(labels: List<String>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = homeEdge),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier,
     ) {
@@ -165,7 +179,7 @@ fun LocalPermissionCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = homeEdge, vertical = 12.dp)
             .border(1.dp, ZiroOutline.copy(alpha = 0.7f), LookUi.round(16f))
             .themedBackground(ZiroSurface, LookUi.round(16f))
             .padding(18.dp),
@@ -253,7 +267,7 @@ fun LocalGroupedCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = homeEdge)
             .clip(shape)
             .border(1.dp, ZiroOutline.copy(alpha = 0.45f), shape)
             .themedBackground(ZiroSurface.copy(alpha = 0.85f), shape),
@@ -284,7 +298,7 @@ fun LocalGroupedCardPart(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = homeEdge)
             .clip(shape)
             .drawWithContent {
                 drawContent()
@@ -325,7 +339,7 @@ fun LocalGroupSectionHeader(
         itemVerticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = homeEdge, vertical = 12.dp),
     ) {
         Text(
             text = title,

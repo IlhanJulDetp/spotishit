@@ -24,6 +24,7 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.update.NetworkSavedSongs
+import kotlinx.coroutines.ensureActive
 
 /**
  * The last list of cached songs the Cached page found, kept for the life of the process. The page
@@ -57,8 +58,12 @@ private val CachedSongs = LocalSongsKind(
 fun CachedSongsScreen(navController: NavController) {
     val context = LocalContext.current
     val found by produceState(CachedMemory.found) {
-        value = runCatching { NetworkSavedSongs.findCachedSongs(context) }.getOrDefault(emptyList())
-            .also { CachedMemory.found = it }
+        // A look that was left early or failed says nothing about the songs, so the earlier list stays.
+        value = runCatching { NetworkSavedSongs.findCachedSongs(context) }.onSuccess { CachedMemory.found = it }
+            .getOrElse {
+                ensureActive()
+                CachedMemory.found ?: emptyList()
+            }
     }
     val nameColor = ZiroTextPrimary
     val entries = remember(found, nameColor) {
@@ -94,6 +99,7 @@ fun CachedSongsScreen(navController: NavController) {
 /** How good a cached copy is, from its quality tier: lossless first, then by bit rate. */
 private fun tierRank(tier: String?): Int = when {
     tier == null -> 0
+    tier == PluginContract.Quality.ATMOS -> 2_000_000
     tier == PluginContract.Quality.LOSSLESS -> 1_000_000
     else -> tier.toIntOrNull() ?: 0
 }
@@ -101,6 +107,6 @@ private fun tierRank(tier: String?): Int = when {
 /** The row's source line, for example "Monochrome · Lossless". */
 private fun cachedLine(cached: NetworkSavedSongs.CachedSong, nameColor: Color): AnnotatedString {
     val lossless = cached.tier == PluginContract.Quality.LOSSLESS
-    val quality = if (lossless) Lang.t("Lossless") else cached.tier?.takeIf { it.toIntOrNull() != null }?.let { "$it kbps" }
+    val quality = if (lossless) Lang.t("Lossless") else if (cached.tier == PluginContract.Quality.ATMOS) "Dolby Atmos" else cached.tier?.takeIf { it.toIntOrNull() != null }?.let { "$it kbps" }
     return copyLine(cached.source, lossless, listOfNotNull(quality), nameColor)
 }

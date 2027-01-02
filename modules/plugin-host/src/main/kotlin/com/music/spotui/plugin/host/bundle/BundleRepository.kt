@@ -354,6 +354,7 @@ class BundleDiscoverySource(
                 allowedSites = m.sites,
                 listenerSites = m.listenerSites,
                 declaresLossless = m.lossless,
+                declaresAtmos = m.atmos,
                 hostAccounts = m.hostAccounts,
                 signInRequirement = m.signIn,
                 signInUrl = m.signInUrl,

@@ -15,8 +15,11 @@ import android.content.Context
 import android.util.Log
 import com.bumptech.glide.Glide
 import com.metrolist.spotify.Spotify
+import com.metrolist.spotify.models.SpotifyHomeFeedItem
+import com.music.spotui.AppContext
 import com.music.spotui.cache.BackgroundBudget
 import com.music.spotui.data.entity.LibraryEntry
+import com.music.spotui.ui.podcast.BrowsePages
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,9 +35,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The Search "Browse all" categories: each tile's cover and the playlists its category page lists.
+ * For the tiles in [BrowsePages.OF_QUERY] these are the playlists on the service's own page.
  *
  * One playlist search per category answers both: the page shows the results, and the tile shows the
- * cover of the first one, tilted in the corner like the Spotify web player. Results are kept in
+ * cover of the first one that the service itself made, tilted in the corner like the Spotify web
+ * player. A search also finds playlists of other listeners, whose covers can show anything; the tile
+ * of podcasts has the picture of a show on the service's own page. Results are kept in
  * memory and in `files/search-browse.json`, so tiles and category pages show at once after a restart.
  *
  * [warm] runs when the app opens. On an unmetered network it looks up categories that were never
@@ -84,11 +90,26 @@ object BrowseTileImages {
     )
 
     /** One category's saved search: when it was made, and the playlists found. */
-    private class Saved(val at: Long, val items: List<LibraryEntry>) {
-        val cover: String get() = items.firstOrNull { it.coverUri.isNotBlank() }?.coverUri.orEmpty()
+    private class Saved(val at: Long, val items: List<LibraryEntry>, val picture: String = "") {
+        val cover: String get() = picture.ifEmpty { coverOf(items) }
     }
 
+    /** What the ids of all playlists made by the service begin with. */
+    private const val BY_SERVICE = "37i9dQZ"
+
+    /** The cover of the first of [playlists] that the service made, or an empty string. */
+    internal fun coverOf(playlists: List<LibraryEntry>): String =
+        playlists.firstOrNull { it.coverUri.isNotBlank() && it.spotifyId.startsWith(BY_SERVICE) }?.coverUri.orEmpty()
+
+    /** The query whose playlists are made for one account. */
+    private const val PERSONAL = "Discover weekly"
+
     private val saved = ConcurrentHashMap<String, Saved>()
+
+    /** The name [genre] is saved under, which for personal playlists has the account in it. */
+    private fun key(genre: String): String = if (genre == PERSONAL) "$genre ${HomeCache.accountCacheKey(AppContext.get())}" else genre
+
+    private fun held(genre: String): Saved? = saved[key(genre)]
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Saved?>>()
     private val restored = AtomicBoolean(false)
     private val warmed = AtomicBoolean(false)
@@ -96,13 +117,13 @@ object BrowseTileImages {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** The saved cover of [genre], or an empty string; never makes a request. */
-    fun cachedCover(genre: String): String = saved[genre]?.cover.orEmpty()
+    fun cachedCover(genre: String): String = held(genre)?.cover.orEmpty()
 
     /** The saved playlists of [genre], or null when it was never looked up; never makes a request. */
-    fun cachedPage(genre: String): List<LibraryEntry>? = saved[genre]?.items
+    fun cachedPage(genre: String): List<LibraryEntry>? = held(genre)?.items
 
     /** Whether the saved playlists of [genre] are less than a day old. */
-    fun isFresh(genre: String): Boolean = saved[genre]?.let { System.currentTimeMillis() - it.at in 0 until FRESH_MS } == true
+    fun isFresh(genre: String): Boolean = held(genre)?.let { System.currentTimeMillis() - it.at in 0 until FRESH_MS } == true
 
     /**
      * Returns the cover URL for a browse category, or an empty string when no cover is available
@@ -111,7 +132,7 @@ object BrowseTileImages {
      */
     suspend fun coverFor(context: Context, genre: String): String {
         restoreOffMain(context)
-        saved[genre]?.let { return it.cover }
+        held(genre)?.let { return it.cover }
         return fetch(context, genre)?.cover.orEmpty()
     }
 
@@ -122,8 +143,8 @@ object BrowseTileImages {
      */
     suspend fun pageFor(context: Context, genre: String): List<LibraryEntry>? {
         restoreOffMain(context)
-        if (isFresh(genre)) return saved[genre]?.items
-        return fetch(context, genre)?.items ?: saved[genre]?.items
+        if (isFresh(genre)) return held(genre)?.items
+        return fetch(context, genre)?.items ?: held(genre)?.items
     }
 
     /**
@@ -180,15 +201,26 @@ object BrowseTileImages {
         Log.d(TAG, "Browse tiles ready: ${saved.size} of ${queries.size}, ${looked.get()} looked up")
     }
 
-    /** Searches playlists for [genre] and saves the result; callers asking at once share one search. */
+    /** The playlists on the page [uri] of the service. */
+    private suspend fun onPage(uri: String): List<LibraryEntry>? = BrowsePages.read(uri).getOrNull()?.sections
+        ?.flatMap { it.items }?.filterIsInstance<SpotifyHomeFeedItem.Playlist>()?.distinctBy { it.id }
+        ?.map { LibraryEntry(it.id, it.name, it.ownerName?.let { owner -> "Playlist • $owner" } ?: "Playlist", it.imageUrl.orEmpty(), isPlaylist = true) }
+
+    /** The picture of the first show on the service's page of podcasts, or an empty string. */
+    private suspend fun podcastPicture(): String = BrowsePages.read(BrowsePages.PODCASTS).getOrNull()?.sections
+        ?.flatMap { it.items }?.filterIsInstance<SpotifyHomeFeedItem.Show>()?.firstNotNullOfOrNull { it.imageUrl?.ifBlank { null } }.orEmpty()
+
+    /** Searches playlists for [genre], or reads its page, and saves the result; callers asking at once share one search. */
     private suspend fun fetch(context: Context, genre: String): Saved? {
         val request = CompletableDeferred<Saved?>()
-        val active = inFlight.putIfAbsent(genre, request)
+        val key = key(genre)
+        val active = inFlight.putIfAbsent(key, request)
         if (active != null) return active.await()
         try {
             val app = context.applicationContext
             val result = if (SpotifyTokenProvider.ensurePublicCatalogToken(app)) {
-                Spotify.search(genre, types = listOf("playlist"), limit = PAGE_SIZE).getOrNull()?.let { found ->
+                val page = BrowsePages.OF_QUERY[genre]?.takeIf { it != BrowsePages.PODCASTS }
+                if (page != null) onPage(page) else Spotify.search(genre, types = listOf("playlist"), limit = PAGE_SIZE).getOrNull()?.let { found ->
                     found.playlists?.items.orEmpty().map { p ->
                         LibraryEntry(
                             spotifyId = p.id,
@@ -202,9 +234,14 @@ object BrowseTileImages {
             } else {
                 null
             }
-            val entry = if (result.isNullOrEmpty()) null else Saved(System.currentTimeMillis(), result)
+            val entry = if (result.isNullOrEmpty()) {
+                null
+            } else {
+                Saved(System.currentTimeMillis(), result, if (BrowsePages.OF_QUERY[genre] == BrowsePages.PODCASTS) podcastPicture() else "")
+            }
             if (entry != null) {
-                saved[genre] = entry
+                if (genre == PERSONAL) saved.keys.removeAll { it.startsWith(PERSONAL) }
+                saved[key] = entry
                 persist(app)
             }
             request.complete(entry)
@@ -213,7 +250,7 @@ object BrowseTileImages {
             request.complete(null)
             throw error
         } finally {
-            inFlight.remove(genre, request)
+            inFlight.remove(key, request)
         }
     }
 
@@ -244,7 +281,7 @@ object BrowseTileImages {
                             isPlaylist = true,
                         )
                     }
-                    if (entries.isNotEmpty()) saved.putIfAbsent(genre, Saved(item.optLong("at"), entries))
+                    if (entries.isNotEmpty()) saved.putIfAbsent(genre, Saved(item.optLong("at"), entries, item.optString("picture")))
                 }
             }
         }.onFailure { Log.d(TAG, "Saved browse categories unreadable: ${it.message}") }
@@ -263,7 +300,7 @@ object BrowseTileImages {
                 entry.items.forEach { p ->
                     list.put(JSONObject().put("id", p.spotifyId).put("name", p.name).put("subtitle", p.subtitle).put("cover", p.coverUri))
                 }
-                root.put(genre, JSONObject().put("at", entry.at).put("items", list))
+                root.put(genre, JSONObject().put("at", entry.at).put("items", list).put("picture", entry.picture))
             }
             val file = File(context.filesDir, FILE)
             val temp = File(context.filesDir, "$FILE.tmp")

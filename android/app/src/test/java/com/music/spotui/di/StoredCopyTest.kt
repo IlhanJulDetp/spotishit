@@ -15,6 +15,7 @@ package com.music.spotui.di
 import android.app.Application
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -46,6 +47,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -90,6 +92,7 @@ class StoredCopyTest {
             "getPlaybackState" -> state
             "getPlayWhenReady" -> true
             "isPlaying" -> state == Player.STATE_READY
+            "getCurrentMediaItem" -> MediaItem.fromUri("https://example.invalid/song.flac")
             "getApplicationLooper" -> Looper.getMainLooper()
             "setMediaSource" -> { if (args.size == 2) startedAt = args[1] as Long; null }
             "hashCode" -> System.identityHashCode(self)
@@ -122,7 +125,7 @@ class StoredCopyTest {
         cache = SimpleCache(File(app.cacheDir, "stored-${System.nanoTime()}"), NoOpCacheEvictor(), StandaloneDatabaseProvider(app))
         ReflectionHelpers.setField(PlaybackCache, "facade", cache)
         ReflectionHelpers.setField(PlaybackCache, "appContext", app)
-        host = PluginHost(app, builtInProviders = listOf(source(BROKEN), source(OTHER), source(LAST)))
+        host = PluginHost(app, builtInProviders = listOf(source(BROKEN), source(OTHER), source("direct"), source(LAST)))
         host.orderingStore.setProviderOrder(ProviderCapability.STREAM, listOf(BROKEN, OTHER, "direct", LAST))
         ReflectionHelpers.setField(SpotishitPlugins, "started", host)
     }
@@ -175,7 +178,7 @@ class StoredCopyTest {
 
     @Test
     fun aCopyOfLessQualityDoesNotReplaceTheStream() {
-        store(OTHER, held = 400_000, whole = 400_000, container = "m4a")
+        storePoorCopy()
         assertTrue("the test asks for more than the copy has", currentStreamingQuality(app) != StreamQuality.LOW)
         assertNull(startsFrom())
     }
@@ -197,7 +200,39 @@ class StoredCopyTest {
         @Suppress("UNCHECKED_CAST")
         (field("pluginFailedProviders").get(null) as MutableMap<String, Any>).remove(query)
         field("activePluginCacheKey").set(null, key(BROKEN))
+        field("awaitingStart").setBoolean(null, false)
+        @Suppress("UNCHECKED_CAST")
+        (field("nativeIdentityByPlayer").get(null) as MutableMap<ExoPlayer, SongPlayer.NativePlaybackIdentity>)[player] =
+            SongPlayer.NativePlaybackIdentity(1L, query, song.id)
     }
+
+    private fun listener() = Class.forName("com.music.spotui.di.SongPlayer\$NativeEndListener").getDeclaredConstructor(ExoPlayer::class.java)
+        .apply { isAccessible = true }.newInstance(player) as Player.Listener
+
+    /** The listener jumps to [toMs], of which nothing is loaded yet, and the player waits for the stream. */
+    private fun jump(toMs: Long): Player.Listener {
+        play(atMs = toMs, loadedMs = toMs)
+        state = Player.STATE_BUFFERING
+        return listener().also { it.onPlaybackStateChanged(state) }
+    }
+
+    /** The player waits for [ms], while the stream brings [arriving] times as much audio as would be heard. */
+    private fun wait(ms: Int, arriving: Int = 0) = repeat(ms / 100) {
+        if (startedAt >= 0L) return
+        buffered += 100L * arriving
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        // The copy is looked for on another thread.
+        Thread.sleep(20)
+    }
+
+    /** The listener chose [source] for this song. */
+    private fun choose(source: String) =
+        app.getSharedPreferences("spotishit_tune", 0).edit().putString("pin:" + id, source).putString("pin:" + query, source).commit()
+
+    private fun leftOut() = (field("pluginFailedProviders").get(null) as Map<*, *>)[query] != null
+
+    /** A copy of about 16 kbit/s, which is less than any quality asks for. */
+    private fun storePoorCopy() = store(OTHER, held = 400_000, whole = 400_000, container = "m4a")
 
     private fun watch() = ReflectionHelpers.callInstanceMethod<Any?>(
         SongPlayer, "watchSupply", ReflectionHelpers.ClassParameter.from(ExoPlayer::class.java, player),
@@ -226,6 +261,63 @@ class StoredCopyTest {
     }
 
     @Test
+    fun aCopyOfLessQualityWaitsForTheLastMoment() {
+        storePoorCopy()
+        play(atMs = 50_000L, loadedMs = 67_000L)
+        watch()
+        hear(seconds = 17)
+        assertEquals("it goes on where it was", position, startedAt)
+        assertTrue("${buffered - position} ms of audio was left", buffered - position in 1L..2_000L)
+        assertTrue("the source that stopped is left out", leftOut())
+    }
+
+    /** A jump to a part that is not loaded yet: the stream is fine, and needs a moment. */
+    @Test
+    fun aJumpInAHealthyStreamStaysWithIt() {
+        storePoorCopy()
+        val listener = jump(toMs = 120_000L)
+        wait(ms = 2_500)
+        wait(ms = 4_000, arriving = 1)
+        state = Player.STATE_READY
+        listener.onPlaybackStateChanged(state)
+        wait(ms = 5_000, arriving = 1)
+        assertEquals("the copy of less quality is not used", -1L, startedAt)
+        assertEquals(BROKEN, SongPlayer.servingProviderId(query))
+        assertFalse("its source stays in use", leftOut())
+    }
+
+    @Test
+    fun aJumpGoesOnSoonFromACopyThatIsAsGood() {
+        store(OTHER)
+        jump(toMs = 120_000L)
+        wait(ms = 1_000)
+        assertEquals(120_000L, startedAt)
+        assertEquals(OTHER, SongPlayer.servingProviderId(query))
+        assertFalse("the source of the stream did not fail", leftOut())
+    }
+
+    @Test
+    fun aJumpInASongWithAChosenSourceWaitsForThatSource() {
+        store(OTHER)
+        choose(BROKEN)
+        jump(toMs = 120_000L)
+        wait(ms = 2_500)
+        assertEquals(-1L, startedAt)
+        wait(ms = 2_000)
+        assertEquals("the chosen source is stuck", 120_000L, startedAt)
+    }
+
+    @Test
+    fun aStreamThatIsStuckAfterAJumpGivesWayToAnyCopy() {
+        storePoorCopy()
+        jump(toMs = 120_000L)
+        wait(ms = 4_500)
+        assertEquals(120_000L, startedAt)
+        assertEquals(OTHER, SongPlayer.servingProviderId(query))
+        assertTrue(leftOut())
+    }
+
+    @Test
     fun aStreamThatKeepsComingIsLeftAlone() {
         store(OTHER)
         play(atMs = 50_000L, loadedMs = 53_000L)
@@ -241,9 +333,7 @@ class StoredCopyTest {
         store(OTHER)
         play(atMs = 67_152L, loadedMs = 67_152L)
         state = Player.STATE_IDLE
-        val listener = Class.forName("com.music.spotui.di.SongPlayer\$NativeEndListener").getDeclaredConstructor(ExoPlayer::class.java)
-            .apply { isAccessible = true }.newInstance(player) as Player.Listener
-        listener.onPlayerError(PlaybackException("lost", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
+        listener().onPlayerError(PlaybackException("lost", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
         repeat(50) {
             if (startedAt >= 0L) return@repeat
             Thread.sleep(20)

@@ -2954,10 +2954,30 @@ object SongPlayer {
         extensionStandby.holdsCopy(context, song, query)
 
     /**
+     * Goes on with [song] from a whole copy on the phone that is as good as the chosen quality, while its
+     * stream only keeps it waiting, as after a jump. The source of the stream has not failed, so it stays
+     * in use, and a source that the listener chose is waited for. Returns the same as [goOnFromStoredCopy].
+     */
+    private suspend fun goOnFromEqualCopy(appContext: Context, query: String, song: SongsModel, token: Long, providerId: String): Boolean {
+        val pin = activePin(appContext, query, song)
+        val excluded = pluginFailedProviders[query].orEmpty() + providerId +
+            PluginRoutes.switchedOffFor(appContext, song) + PluginRoutes.unplayableExclusions(song)
+        val copy = storedCopyAsGood(appContext, query, song, PluginRoutes.playbackTier(appContext), pin, excluded)?.value ?: return false
+        if (!isCurrentPlaybackRequest(query, token)) return true
+        val target = player ?: return false
+        val reached = runCatching { target.currentPosition }.getOrDefault(0L)
+        if (reached > 1_500L) setRestorePoint(query, reached)
+        Log.i(TAG, "'${song.title}' goes on at $reached ms from the whole copy of ${copy.providerId}; the stream of $providerId was waited for")
+        setActiveCacheKey(null)
+        applyPluginResult(appContext, target, query, song, token, pin, copy)
+        return true
+    }
+
+    /**
      * Goes on with [song] from a whole copy on the phone, of any source and quality, because the stream
-     * of [providerId], stored under [playedKey], stopped or is about to. That source is left out for the
-     * rest of this playback. With [wrongCopy] the bytes it stored are removed. Returns false when the
-     * phone holds no copy, and true when the song goes on or is no longer the current one. Main thread.
+     * of [providerId], stored under [playedKey], stopped. That source is left out for the rest of this
+     * playback. With [wrongCopy] the bytes it stored are removed. Returns false when the phone holds no
+     * copy, and true when the song goes on or is no longer the current one. Main thread.
      */
     private suspend fun goOnFromStoredCopy(
         appContext: Context,
@@ -3005,7 +3025,7 @@ object SongPlayer {
     /**
      * Watches whether the stream that [owner] plays keeps coming. When the audio is nearly used up and
      * nothing new arrives, the song goes on from a whole copy on the phone, if there is one, before it
-     * falls silent. Main thread.
+     * falls silent: first from one that is as good, and at the last moment from any. Main thread.
      */
     private fun watchSupply(owner: ExoPlayer) {
         supplyWatch?.cancel()
@@ -3023,7 +3043,10 @@ object SongPlayer {
                 val since = growth.sinceGrowth(SystemClock.elapsedRealtime(), owner.bufferedPosition)
                 if (isCrossfading || isLoadedToTheEnd(owner) || !BufferGrowth.runsDry(ahead(), since)) continue
                 val providerId = pluginServingProvider[query] ?: return@launch
-                if (goOnFromStoredCopy(appContext, query, song, token, providerId, activePluginCacheKey)) return@launch
+                if (goOnFromEqualCopy(appContext, query, song, token, providerId)) return@launch
+                if (BufferGrowth.isLastMoment(ahead()) &&
+                    goOnFromStoredCopy(appContext, query, song, token, providerId, activePluginCacheKey)
+                ) return@launch
             }
         }
     }
@@ -5197,16 +5220,8 @@ object SongPlayer {
                         com.music.spotui.cache.PlaybackCache.isFullyCached(context, key)
                     }
                 ) return@launch
-                delay(STORED_COPY_AFTER_MS)
-                if (!isStillBuffering(identity, token)) return@launch
-                if (pluginStreamQuery == identity.query) {
-                    val song = songForQuery(identity.query)
-                    val providerId = pluginServingProvider[identity.query]
-                    if (song != null && providerId != null &&
-                        goOnFromStoredCopy(context, identity.query, song, token, providerId, key)
-                    ) return@launch
-                }
-                delay(1_500L - STORED_COPY_AFTER_MS)
+                launch { goOnFromCopyWhenStuck(context, identity, token, key, growth) }
+                delay(1_500L)
                 val network = NetworkNoticeStore.state
                 val lostInternet = network.value.offline ||
                     withTimeoutOrNull(3_500L) { network.first { it.offline } } != null
@@ -5225,6 +5240,30 @@ object SongPlayer {
                     failTerminally(context, identity.query, allowQueueAdvance = false, networkFailure = true)
                 }
             }
+        }
+
+        /**
+         * Goes on from a whole copy on the phone while the player waits for its stream. After a jump, or
+         * during a short dip in the connection, a healthy stream goes on by itself within seconds. So only
+         * a copy that is as good takes over soon; any other one waits until the stream is stuck.
+         */
+        private suspend fun goOnFromCopyWhenStuck(
+            context: Context, identity: NativePlaybackIdentity, token: Long, key: String?, growth: BufferGrowth,
+        ) {
+            val query = identity.query
+            if (pluginStreamQuery != query) return
+            val song = songForQuery(query) ?: return
+            val providerId = pluginServingProvider[query] ?: return
+            delay(EQUAL_COPY_AFTER_MS)
+            if (!isStillBuffering(identity, token)) return
+            var goesOn = goOnFromEqualCopy(context, query, song, token, providerId)
+            while (!goesOn) {
+                delay(500L)
+                if (!isStillBuffering(identity, token)) return
+                if (!BufferGrowth.isStuck(growth.sinceGrowth(SystemClock.elapsedRealtime(), owner.bufferedPosition))) continue
+                goesOn = goOnFromStoredCopy(context, query, song, token, providerId, key)
+            }
+            stallWatch?.cancel()
         }
 
         /** Notes that the source of [query] kept its song waiting for [ms] ([DriveSongs]). */
@@ -5988,8 +6027,8 @@ object SongPlayer {
         return true
     }
 
-    /** How long a song waits for its stream before it goes on from a whole copy on the phone. */
-    private const val STORED_COPY_AFTER_MS = 500L
+    /** How long a song waits for its stream before it goes on from a whole copy that is as good. */
+    private const val EQUAL_COPY_AFTER_MS = 500L
 
     /** A stream that ends more than this before the length its file declares was cut off. */
     private const val EARLY_END_MS = 8_000L

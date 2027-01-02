@@ -329,6 +329,38 @@ public final class CrossfadeStart {
         try { SongPlayer.INSTANCE.cancelCrossfade(); } catch (RuntimeException error) { cancel(); }
     }
 
+    /**
+     * A whole copy of the song [trackId] has just been stored. When that song is prepared to play next
+     * as a stream, it is prepared again from the copy, so that a server that fails later cannot stop it.
+     * Any thread.
+     */
+    public static void stored(Context context, String trackId) {
+        Pending p = pending;
+        if (p == null || !trackId.equals(p.song.getSpotifyTrackId())
+                || !SongPlayer.INSTANCE.holdsCopyForStandby(context, p.song, p.query)) return;
+        MAIN.post(() -> {
+            if (pending != p || SongPlayer.INSTANCE.isCrossfadeActive() || !streams(context, p) || !hasTimeToSwitch(p.outgoing)) return;
+            Log.i("SpotishitCrossfade", "a whole copy arrived; preparing it instead of source=" + p.source + " track=" + trackId);
+            cancel();
+            watch();
+        });
+    }
+
+    /** Whether [p] is read from a source over the network, or is about to be. */
+    private static boolean streams(Context context, Pending p) {
+        if (!p.ready) return true;
+        return p.providerId != null && p.directAsset == null && !p.fromDevice && !p.cachedLocal
+                && (p.cacheKey == null || !com.music.spotui.cache.PlaybackCache.INSTANCE.isFullyCached(context, p.cacheKey));
+    }
+
+    private static boolean hasTimeToSwitch(ExoPlayer outgoing) {
+        if (outgoing == null || outgoing.getDuration() <= 0) return false;
+        long left = outgoing.getDuration() - outgoing.getCurrentPosition();
+        Context context = SongPlayer.INSTANCE.getAppCtx();
+        int fade = context == null ? 0 : SettingsPrefKt.getCrossfadeMs(context);
+        return CrossfadeTiming.clockTime(left, outgoing.getPlaybackParameters().speed) > fade + SHARED_SWITCH_MS;
+    }
+
     /** The player object, for the calls by name in the Direct preparation. */
     private static Object owner() throws Exception { return PlaybackReflect.owner("com.music.spotui.di.SongPlayer"); }
     static long prepareWindow(int fade) { return CrossfadeTiming.prepareWindow(fade); }

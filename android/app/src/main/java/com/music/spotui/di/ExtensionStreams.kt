@@ -37,6 +37,7 @@ import com.music.spotui.cache.PlaybackCache
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.isSpotifyPlaybackCacheEnabled
 import com.music.spotui.drive.DriveCopies
+import com.music.spotui.drive.DriveCopy
 import com.music.spotui.drive.DrivePlayback
 import com.music.spotui.drive.DriveSongs
 import com.music.spotui.drive.DriveStreams
@@ -706,6 +707,42 @@ internal class ExtensionStreams(
         if (!isSpotifyPlaybackCacheEnabled(context) || DriveCopies.hasNone(context, track.spotifyTrackId.orEmpty())) return null
         return withContext(Dispatchers.IO) { DrivePlayback.instead(context, track) }?.let { PluginHostResult.Success(it) }
     }
+
+    /**
+     * A complete copy of [song] on the phone that a start plays instead of a stream: it is as good as
+     * the quality [tier] asks for, and comes from a source that is asked before Direct. Null when there
+     * is none.
+     */
+    suspend fun storedCopyAsGood(
+        context: Context,
+        query: String,
+        song: SongsModel,
+        tier: String,
+        excluded: Set<String>,
+    ): ResolvedPlayback? {
+        if (!isSpotifyPlaybackCacheEnabled(context)) return null
+        val host = PluginRoutes.host() ?: return null
+        val rows = PluginRoutes.sourceRows(context, tier)
+        val asked = PluginRoutes.beforeDirect(rows, excluded).mapTo(hashSetOf()) { it.providerId }
+        return withContext(Dispatchers.IO) {
+            host.dispatcher.resolveCachedPlayback(
+                track = PluginRoutes.descriptor(song, tier, pinned = false),
+                pinnedProviderId = null,
+                excludedProviderIds = excluded + rows.map { it.providerId }.filterNot { it in asked },
+                cachedStream = { provider, _ ->
+                    recentPluginStream(context, query, provider, tier, completeOnly = true)?.takeIf { stream ->
+                        pluginMediaKey(query, provider, tier, stream, song)?.let { isAsGood(context, it, song, tier) } == true
+                    }
+                },
+            )
+        }
+    }
+
+    /** Whether the complete copy under [key] has the quality [tier]: a source may have answered with less than was asked. */
+    private fun isAsGood(context: Context, key: String, song: SongsModel, tier: String): Boolean = DriveCopy.meets(
+        tier, PlaybackCache.streamContainer(context, key).orEmpty(),
+        DriveCopy.kbpsOf(PlaybackCache.contentLength(context, key), song.durationMs),
+    )
 
     suspend fun findCompleteCachedStream(
         context: Context,
